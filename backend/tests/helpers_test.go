@@ -1,5 +1,5 @@
-// Package tests holds integration tests that run the real HTTP stack against real
-// PostgreSQL and Redis (from docker compose). They are skipped if TEST_DATABASE_URL
+// Package tests holds integration tests that run the real HTTP stack against a real
+// PostgreSQL (from docker compose). They are skipped if TEST_DATABASE_URL
 // is not set; `make test-backend` sets it from .env.
 package tests
 
@@ -20,7 +20,6 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/redis/go-redis/v9"
 
 	"aether/internal/config"
 	"aether/internal/database"
@@ -36,7 +35,6 @@ type env struct {
 	t      *testing.T
 	srv    *httptest.Server
 	pool   *pgxpool.Pool
-	rdb    *redis.Client
 	cipher *crypto.Cipher
 }
 
@@ -59,16 +57,6 @@ func setup(t *testing.T, gh github.OAuth) *env {
 		t.Fatal(err)
 	}
 
-	addr := os.Getenv("REDIS_ADDR")
-	if addr == "" {
-		addr = "localhost:6380"
-	}
-	rdb := redis.NewClient(&redis.Options{Addr: addr, DB: 15})
-	t.Cleanup(func() { rdb.Close() })
-	if err := rdb.FlushDB(ctx).Err(); err != nil {
-		t.Fatal(err)
-	}
-
 	key := make([]byte, 32)
 	_, _ = rand.Read(key)
 	cipher, _ := crypto.New(key)
@@ -78,12 +66,12 @@ func setup(t *testing.T, gh github.OAuth) *env {
 		EncryptionKey: key,
 	}
 	h := server.New(server.Deps{
-		Config: cfg, Store: database.NewStore(pool), Redis: rdb, Cipher: cipher, GitHub: gh,
+		Config: cfg, Store: database.NewStore(pool), Cipher: cipher, GitHub: gh,
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 	})
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
-	return &env{router: h, t: t, srv: srv, pool: pool, rdb: rdb, cipher: cipher}
+	return &env{router: h, t: t, srv: srv, pool: pool, cipher: cipher}
 }
 
 // client is one browser: its own cookie jar, no automatic redirects.
@@ -145,23 +133,9 @@ func (c *client) login(name string) string {
 	return r.Body["id"].(string)
 }
 
-// personalWorkspace returns the ID of the caller's personal workspace.
-func (c *client) personalWorkspace() string {
+func (c *client) createProject(slug string) string {
 	c.e.t.Helper()
-	r := c.do("GET", "/api/v1/workspaces", nil)
-	for _, w := range r.Body["workspaces"].([]any) {
-		ws := w.(map[string]any)
-		if ws["is_personal"] == true {
-			return ws["id"].(string)
-		}
-	}
-	c.e.t.Fatal("no personal workspace")
-	return ""
-}
-
-func (c *client) createProject(ws, slug string) string {
-	c.e.t.Helper()
-	r := c.do("POST", "/api/v1/workspaces/"+ws+"/projects", map[string]any{
+	r := c.do("POST", "/api/v1/projects", map[string]any{
 		"name": "App " + slug, "slug": slug, "repo_full_name": "octo/" + slug, "port": 8080,
 	})
 	if r.Status != 201 {

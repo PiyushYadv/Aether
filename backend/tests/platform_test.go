@@ -2,8 +2,6 @@ package tests
 
 import (
 	"context"
-	"io"
-	"log/slog"
 	"net/http"
 	"sort"
 	"strings"
@@ -15,7 +13,6 @@ import (
 	apispec "aether/api"
 	"aether/internal/database"
 	"aether/internal/database/db"
-	"aether/internal/jobs"
 )
 
 func TestHealthAndReadiness(t *testing.T) {
@@ -24,7 +21,7 @@ func TestHealthAndReadiness(t *testing.T) {
 	expect(t, c.do("GET", "/healthz", nil), 200)
 	r := c.do("GET", "/readyz", nil)
 	expect(t, r, 200)
-	if r.Body["postgres"] != "ok" || r.Body["redis"] != "ok" {
+	if r.Body["postgres"] != "ok" {
 		t.Fatalf("readiness: %v", r.Body)
 	}
 	r = c.do("GET", "/api/v1/nope", nil)
@@ -45,7 +42,7 @@ func TestMigrationsAreIdempotent(t *testing.T) {
 	}
 }
 
-func TestCleanupSessionsJob(t *testing.T) {
+func TestExpiredSessionCleanup(t *testing.T) {
 	e := setup(t, nil)
 	c := e.newClient()
 	c.login("alice")
@@ -54,9 +51,9 @@ func TestCleanupSessionsJob(t *testing.T) {
 		SELECT 'expired-hash'::bytea, id, now() - interval '1 hour' FROM users LIMIT 1`); err != nil {
 		t.Fatal(err)
 	}
-	h := &jobs.Handlers{Q: db.New(e.pool), Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
-	for i := 0; i < 2; i++ { // running twice must be harmless (at-least-once delivery)
-		if err := h.CleanupSessions(ctx, nil); err != nil {
+	q := db.New(e.pool)
+	for i := 0; i < 2; i++ { // the hourly loop may run it again: must be harmless
+		if _, err := q.DeleteExpiredSessions(ctx); err != nil {
 			t.Fatal(err)
 		}
 	}

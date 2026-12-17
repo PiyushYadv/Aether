@@ -1,10 +1,20 @@
-// Package deployments models the deployment lifecycle.
+// Package deployments models a deployment's lifecycle.
 //
-// state.go is the state machine: the complete list of legal status changes. Every
-// code path that changes a deployment's status (webhook handler, pipeline callback,
-// GitOps worker, health watcher, rollback) goes through Validate, and the database
-// update is conditional on the expected current status, so out-of-order or duplicated
-// events cannot move a deployment backwards or skip a gate.
+// A deployment is one attempt to run one commit's image. Its status only moves forward:
+//
+//	building ──→ deploying ──→ healthy
+//	    │             │
+//	    └──→ failed ←─┘
+//
+// building:  GitHub Actions is testing the code and building the image.
+// deploying: the image tag was committed to the GitOps repo; Argo CD is rolling it out.
+// healthy:   every replica is running the new image and passing its readiness probe.
+// failed:    tests or build failed (nothing was deployed), or the rollout did not
+//
+//	become healthy in time.
+//
+// A rollback is a new deployment of kind "rollback" that starts at deploying, because
+// its image was already built and tested when it was first deployed.
 package deployments
 
 import (
@@ -15,123 +25,44 @@ import (
 type Status string
 
 const (
-	StatusQueued           Status = "queued"
-	StatusTesting          Status = "testing"
-	StatusBuilding         Status = "building"
-	StatusSecurityScanning Status = "security_scanning"
-	StatusPublishing       Status = "publishing"
-	StatusUpdatingGitOps   Status = "updating_gitops"
-	StatusSyncing          Status = "syncing"
-	StatusDeploying        Status = "deploying"
-	StatusHealthy          Status = "healthy"
-	StatusFailed           Status = "failed"
-	StatusCancelled        Status = "cancelled"
-	StatusRolledBack       Status = "rolled_back"
+	StatusBuilding  Status = "building"
+	StatusDeploying Status = "deploying"
+	StatusHealthy   Status = "healthy"
+	StatusFailed    Status = "failed"
 )
 
-// Kind is what started a deployment.
 type Kind string
 
 const (
-	KindPush     Kind = "push"     // a commit to a branch with auto-deploy on
-	KindManual   Kind = "manual"   // "Deploy" button: same pipeline as push
-	KindRollback Kind = "rollback" // re-release a previously healthy image; skips CI
+	KindPush     Kind = "push"     // a push to the project's branch
+	KindRollback Kind = "rollback" // redeploy an earlier image
 )
 
-var (
-	ErrInvalidTransition = errors.New("invalid deployment status transition")
-	// ErrNoop means the deployment is already in the requested status. Callers treat it
-	// as success: it is what a duplicated webhook or retried job looks like.
-	ErrNoop = errors.New("deployment already in requested status")
-)
+var ErrInvalidTransition = errors.New("invalid deployment status change")
 
-// AllStatuses lists statuses in pipeline order, for UIs and validation.
-var AllStatuses = []Status{
-	StatusQueued, StatusTesting, StatusBuilding, StatusSecurityScanning, StatusPublishing,
-	StatusUpdatingGitOps, StatusSyncing, StatusDeploying, StatusHealthy,
-	StatusFailed, StatusCancelled, StatusRolledBack,
+// next lists the only legal moves. Anything else (going backwards, leaving a finished
+// deployment) is refused, so a late or repeated update cannot rewrite history.
+var next = map[Status][]Status{
+	StatusBuilding:  {StatusDeploying, StatusFailed},
+	StatusDeploying: {StatusHealthy, StatusFailed},
 }
 
-// forward is the happy path for CI-built deployments.
-var forward = map[Status]Status{
-	StatusQueued:           StatusTesting,
-	StatusTesting:          StatusBuilding,
-	StatusBuilding:         StatusSecurityScanning,
-	StatusSecurityScanning: StatusPublishing,
-	StatusPublishing:       StatusUpdatingGitOps,
-	StatusUpdatingGitOps:   StatusSyncing,
-	StatusSyncing:          StatusDeploying,
-	StatusDeploying:        StatusHealthy,
+// Initial is where a new deployment of the given kind starts.
+func Initial(k Kind) Status {
+	if k == KindRollback {
+		return StatusDeploying
+	}
+	return StatusBuilding
 }
 
-// ciStages are the statuses that only exist while GitHub Actions is working.
-// Cancelling is allowed only here: after updating_gitops, Git has already changed and
-// undoing that is a rollback.
-var ciStages = map[Status]bool{
-	StatusQueued: true, StatusTesting: true, StatusBuilding: true,
-	StatusSecurityScanning: true, StatusPublishing: true,
-}
+func (s Status) Finished() bool { return s == StatusHealthy || s == StatusFailed }
 
-func (s Status) Valid() bool {
-	for _, v := range AllStatuses {
-		if v == s {
-			return true
+// CanTransition returns nil if a deployment may move from one status to another.
+func CanTransition(from, to Status) error {
+	for _, s := range next[from] {
+		if s == to {
+			return nil
 		}
 	}
-	return false
-}
-
-func (s Status) Terminal() bool {
-	switch s {
-	case StatusHealthy, StatusFailed, StatusCancelled, StatusRolledBack:
-		return true
-	}
-	return false
-}
-
-func (k Kind) Valid() bool { return k == KindPush || k == KindManual || k == KindRollback }
-
-// Validate reports whether a deployment of the given kind may move from one status to another.
-func Validate(kind Kind, from, to Status) error {
-	if !kind.Valid() || !from.Valid() || !to.Valid() {
-		return fmt.Errorf("%w: unknown kind or status (%q, %q → %q)", ErrInvalidTransition, kind, from, to)
-	}
-	if from == to {
-		return ErrNoop
-	}
-	if allowed(kind, from, to) {
-		return nil
-	}
-	return fmt.Errorf("%w: %s → %s (%s deployment)", ErrInvalidTransition, from, to, kind)
-}
-
-func allowed(kind Kind, from, to Status) bool {
-	switch to {
-	case StatusFailed:
-		return !from.Terminal()
-	case StatusCancelled:
-		return ciStages[from]
-	case StatusRolledBack:
-		return from == StatusFailed
-	}
-	if kind == KindRollback {
-		// The image already passed CI when it was first released; never run CI stages.
-		if from == StatusQueued {
-			return to == StatusUpdatingGitOps
-		}
-		if ciStages[to] {
-			return false
-		}
-	} else if from == StatusQueued && to == StatusUpdatingGitOps {
-		return false
-	}
-	return forward[from] == to
-}
-
-// Next returns the next status on the happy path for a deployment kind, or "" if none.
-func Next(kind Kind, s Status) Status {
-	if kind == KindRollback && s == StatusQueued {
-		return StatusUpdatingGitOps
-	}
-	return forward[s]
+	return fmt.Errorf("%w: %s → %s", ErrInvalidTransition, from, to)
 }

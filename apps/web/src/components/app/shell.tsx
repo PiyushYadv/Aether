@@ -1,14 +1,12 @@
 "use client";
 
-import { Check, ChevronsUpDown, FolderGit2, LayoutGrid, LogOut, Menu, Plus, Settings, X } from "lucide-react";
+import { FolderGit2, LayoutGrid, LogOut, Menu, Plus, X } from "lucide-react";
 import Link from "next/link";
-import { useParams, usePathname, useRouter } from "next/navigation";
+import { usePathname } from "next/navigation";
 import { useState } from "react";
 import { toast } from "sonner";
 
 import { Logo } from "@/components/app/logo";
-import { RoleBadge } from "@/components/app/badges";
-import { CreateWorkspaceDialog } from "@/components/app/create-workspace-dialog";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import {
@@ -19,13 +17,11 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Skeleton } from "@/components/ui/skeleton";
 import { errorMessage } from "@/lib/api";
-import { can, useLogout, useMe, useProjects, useWorkspace, useWorkspaces } from "@/lib/queries";
+import { useLogout, useMe, useProjects } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 
-export function WorkspaceShell({ children }: { children: React.ReactNode }) {
-  const { workspaceId } = useParams<{ workspaceId: string }>();
+export function AppShell({ children }: { children: React.ReactNode }) {
   const [open, setOpen] = useState(false);
   const pathname = usePathname();
   const [lastPath, setLastPath] = useState(pathname);
@@ -51,10 +47,7 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
             <X />
           </Button>
         </div>
-        <div className="px-3">
-          <WorkspaceSwitcher workspaceId={workspaceId} />
-        </div>
-        <SidebarNav workspaceId={workspaceId} />
+        <SidebarNav />
         <div className="mt-auto border-t p-3">
           <UserMenu />
         </div>
@@ -74,57 +67,11 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
   );
 }
 
-function WorkspaceSwitcher({ workspaceId }: { workspaceId: string }) {
-  const router = useRouter();
-  const { data: workspaces } = useWorkspaces();
-  const { data: current, isLoading } = useWorkspace(workspaceId);
-  const [creating, setCreating] = useState(false);
-
-  return (
-    <>
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <button className="flex w-full items-center gap-2 rounded-lg border bg-card px-2.5 py-2 text-left text-sm hover:bg-accent">
-            <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-primary/15 text-xs font-semibold text-primary uppercase">
-              {current?.name.slice(0, 1) ?? "·"}
-            </span>
-            <span className="min-w-0 flex-1">
-              {isLoading ? <Skeleton className="h-4 w-24" /> : <span className="block truncate font-medium">{current?.name ?? "Workspace"}</span>}
-              <span className="block truncate text-xs text-muted-foreground">{current?.is_personal ? "Personal" : current ? "Team" : ""}</span>
-            </span>
-            <ChevronsUpDown className="size-4 text-muted-foreground" />
-          </button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="start" className="w-60">
-          <DropdownMenuLabel>Workspaces</DropdownMenuLabel>
-          {workspaces?.map((w) => (
-            <DropdownMenuItem key={w.id} onSelect={() => router.push(`/w/${w.id}`)}>
-              <span className="truncate">{w.name}</span>
-              <span className="ml-auto flex items-center gap-2">
-                <RoleBadge role={w.role} />
-                {w.id === workspaceId && <Check className="size-4" />}
-              </span>
-            </DropdownMenuItem>
-          ))}
-          <DropdownMenuSeparator />
-          <DropdownMenuItem onSelect={() => setCreating(true)}>
-            <Plus /> Create team workspace
-          </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
-      <CreateWorkspaceDialog open={creating} onOpenChange={setCreating} />
-    </>
-  );
-}
-
-function SidebarNav({ workspaceId }: { workspaceId: string }) {
+function SidebarNav() {
   const pathname = usePathname();
-  const { data: projects } = useProjects(workspaceId);
-  const { data: ws } = useWorkspace(workspaceId);
-  const canWrite = can(ws, "project:write");
-  const base = `/w/${workspaceId}`;
+  const { data: projects } = useProjects();
   const item = (href: string, label: string, Icon: React.ComponentType<{ className?: string }>, exact = false) => {
-    const active = exact ? pathname === href : pathname.startsWith(href);
+    const active = exact ? pathname === href : pathname === href || pathname.startsWith(href + "/");
     return (
       <Link
         href={href}
@@ -141,19 +88,16 @@ function SidebarNav({ workspaceId }: { workspaceId: string }) {
 
   return (
     <nav className="mt-4 flex flex-col gap-0.5 overflow-y-auto px-3">
-      {item(base, "Overview", LayoutGrid, true)}
-      {item(`${base}/settings`, "Settings", Settings)}
+      {item("/dashboard", "Overview", LayoutGrid, true)}
       <div className="mt-5 mb-1 flex items-center justify-between px-2.5">
         <span className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Projects</span>
-        {canWrite && (
-          <Link href={`${base}/projects/new`} className="rounded p-0.5 text-muted-foreground hover:bg-sidebar-accent hover:text-foreground" aria-label="New project">
-            <Plus className="size-3.5" />
-          </Link>
-        )}
+        <Link href="/projects/new" className="rounded p-0.5 text-muted-foreground hover:bg-sidebar-accent hover:text-foreground" aria-label="New project">
+          <Plus className="size-3.5" />
+        </Link>
       </div>
       {projects?.length === 0 && <p className="px-2.5 py-1 text-xs text-muted-foreground">No projects yet</p>}
       {projects?.map((p) => (
-        <div key={p.id}>{item(`${base}/projects/${p.id}`, p.name, FolderGit2)}</div>
+        <div key={p.id}>{item(`/projects/${p.id}`, p.name, FolderGit2)}</div>
       ))}
     </nav>
   );

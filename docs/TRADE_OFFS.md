@@ -1,20 +1,15 @@
 # Trade-offs
 
-Each entry: what was chosen, what it costs, and when the other option would win.
-
-| Decision | Chosen | Alternative | Why chosen | When the alternative wins |
-|---|---|---|---|---|
-| Service shape | Modular monolith + worker | Microservices | One deploy, one DB transaction for "change + audit", no network hops between modules | Separate teams owning modules, or modules with very different scaling needs |
-| Sessions | Opaque token, hash in PostgreSQL | Stateless JWT | Instant revocation; no token readable by JS; one indexed lookup per request is cheap | Many independent services verifying identity without a shared DB |
-| Data access | sqlc + pgx | GORM / ent | SQL is reviewable, types are generated, no reflection or hidden queries | Very dynamic queries (complex filters) where a builder saves code |
-| Migrations | goose, embedded, advisory lock | golang-migrate, Atlas | Embeds in the binary; provider API without globals; built-in Postgres session lock | Declarative schema diffing (Atlas) for large teams |
-| Jobs | Asynq on Redis | Kafka, Temporal, River (Postgres) | Retries, backoff, uniqueness, schedules, small API | Temporal for long multi-step workflows with human waits; River to avoid Redis entirely |
-| Rate limit | Fixed window in Redis | Token bucket / GCRA | Two commands, easy to explain and test | When bursts at window edges matter |
-| Rate limiter on Redis failure | Fail open | Fail closed | A Redis blip should not take the API down | Endpoints where abuse is costlier than downtime (e.g. paid actions) |
-| Tenant check failures | 404 | 403 | Doesn't reveal that a workspace/project ID exists | Internal tools where clarity beats secrecy |
-| Secrets at rest | App-level AES-GCM | pgcrypto, KMS envelope encryption | Key never reaches the DB; AAD binds rows; portable | Cloud deployments: KMS envelope encryption with per-tenant data keys |
-| Secret variables | Write-only | Reveal to owners | A compromised owner session cannot exfiltrate secrets | Teams that need to recover lost values (keep them in a vault instead) |
-| Frontend data | Client components + TanStack Query over the Go API | Server Components fetching on the server | Go API stays the single source of truth and authorization point; one auth model | SEO-heavy or first-paint-critical pages |
-| API access from browser | Same-origin rewrite | CORS with credentials | No CORS config; cookie is first-party | API consumed by third-party origins |
-| Members | Must have signed in once | Email invitations | No email infrastructure needed in Phase 1 | Real teams onboarding people who have never visited |
-| Personal workspace | Single member | Allow sharing | Keeps "personal" meaning something; teams use team workspaces | — |
+| Decision | Chosen | Alternative | When the alternative wins |
+|---|---|---|---|
+| Process layout | One Go binary with background goroutines | Separate worker + job queue (Redis/Asynq) | Long or heavy jobs, many workers, retries with back-off across restarts. Aether's jobs are short "check every N seconds" loops, safe to repeat. |
+| Learning about builds | Poll the GitHub Actions API every 20 s | Webhooks | Real-time reaction and many repositories. Webhooks need a public URL (a tunnel on a laptop) and signature checks; polling works anywhere and is easy to reason about. |
+| Sign-in state | Encrypted cookie | Server-side store (Redis/DB) | When you need to revoke in-flight logins centrally. For a 10-minute, single-use value, the cookie removes a dependency. |
+| Sessions | Server-side sessions, hashed token in an HttpOnly cookie | JWT | Many independent services verifying tokens without a shared DB. Sessions can be revoked instantly (logout really logs out). |
+| Rate limiting | In-memory fixed window | Redis-backed | Several API replicas that must share one budget. |
+| Ownership | One owner per project | Workspaces with roles (built in the full version) | Teams. The full version on the `full-version` branch has it. |
+| Environments | One namespace per project | dev/staging/prod with promotion | Real teams shipping to customers. Out of scope for the simplified version. |
+| Deploy mechanism | GitOps (commit tag, Argo CD applies) | Aether calls the Kubernetes API directly | Very small setups. GitOps gives history, rollback by commit and no cluster write access for Aether. |
+| Image identity | Tag = commit SHA | Image digest | Strongest immutability guarantee. SHA tags are readable and deterministic; GHCR tags can be overwritten, which is acceptable here. |
+| Data access | sqlc (SQL → typed Go) | ORM | Lots of dynamic queries. sqlc keeps every query visible and checked at build time. |
+| Frontend data | TanStack Query in client components | Server components fetching | SEO or first-paint critical pages. A dashboard behind sign-in benefits more from caching and refetching. |

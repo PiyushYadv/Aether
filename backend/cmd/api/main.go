@@ -1,4 +1,4 @@
-// Command api serves the Aether HTTP API.
+// Command api serves the Aether HTTP API and runs its background loops.
 package main
 
 import (
@@ -10,8 +10,6 @@ import (
 	"os/signal"
 	"syscall"
 	"time"
-
-	"github.com/redis/go-redis/v9"
 
 	"aether/internal/config"
 	"aether/internal/database"
@@ -36,6 +34,7 @@ func run() error {
 	log := logging.New(os.Stdout, cfg.LogLevel, !cfg.IsDevelopment())
 	slog.SetDefault(log)
 
+	// ctx is cancelled on Ctrl-C or SIGTERM (what Kubernetes sends before stopping a pod).
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
@@ -50,9 +49,7 @@ func run() error {
 		}
 		log.Info("migrations applied")
 	}
-
-	rdb := redis.NewClient(&redis.Options{Addr: cfg.RedisAddr, DB: cfg.RedisDB})
-	defer rdb.Close()
+	store := database.NewStore(pool)
 
 	cipher, err := crypto.New(cfg.EncryptionKey)
 	if err != nil {
@@ -68,12 +65,22 @@ func run() error {
 		log.Warn("development login is ENABLED; never use this configuration outside a laptop")
 	}
 
+	// Background loop: one goroutine with a ticker. Step S2 adds the GitHub poller the same way.
+	go every(ctx, time.Hour, func(ctx context.Context) {
+		n, err := store.Q.DeleteExpiredSessions(ctx)
+		if err != nil {
+			log.Error("session cleanup failed", "err", err)
+			return
+		}
+		log.Info("expired sessions removed", "count", n)
+	})
+
 	srv := &http.Server{
 		Addr:              cfg.HTTPAddr,
-		Handler:           server.New(server.Deps{Config: cfg, Store: database.NewStore(pool), Redis: rdb, Cipher: cipher, GitHub: gh, Logger: log}),
+		Handler:           server.New(server.Deps{Config: cfg, Store: store, Cipher: cipher, GitHub: gh, Logger: log}),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
-		WriteTimeout:      60 * time.Second, // SSE handlers (Phase 4) extend their own deadline
+		WriteTimeout:      60 * time.Second,
 		IdleTimeout:       120 * time.Second,
 	}
 	errCh := make(chan error, 1)
@@ -94,4 +101,18 @@ func run() error {
 		return srv.Shutdown(shutdownCtx)
 	}
 	return nil
+}
+
+// every runs fn now and then on each tick until ctx is cancelled.
+func every(ctx context.Context, interval time.Duration, fn func(context.Context)) {
+	t := time.NewTicker(interval)
+	defer t.Stop()
+	for {
+		fn(ctx)
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
 }

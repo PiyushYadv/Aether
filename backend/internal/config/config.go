@@ -29,8 +29,6 @@ type Config struct {
 	LogLevel          slog.Level
 	AppOrigin         *url.URL
 	DatabaseURL       string
-	RedisAddr         string
-	RedisDB           int
 	EncryptionKey     []byte
 	GitHub            GitHub
 	DevLogin          bool
@@ -63,7 +61,6 @@ func Load() (Config, error) {
 		Env:               get("AETHER_ENV", "development"),
 		HTTPAddr:          get("HTTP_ADDR", ":8080"),
 		DatabaseURL:       os.Getenv("DATABASE_URL"),
-		RedisAddr:         get("REDIS_ADDR", "localhost:6380"),
 		DevLogin:          getBool("AUTH_DEV_LOGIN", false),
 		SessionTTL:        7 * 24 * time.Hour,
 		MigrateOnStart:    getBool("MIGRATE_ON_START", false),
@@ -89,11 +86,6 @@ func Load() (Config, error) {
 	c.AppOrigin = origin
 	if c.DatabaseURL == "" {
 		errs = append(errs, errors.New("DATABASE_URL is required"))
-	}
-	if db, err := strconv.Atoi(get("REDIS_DB", "0")); err != nil {
-		errs = append(errs, errors.New("REDIS_DB must be an integer"))
-	} else {
-		c.RedisDB = db
 	}
 	key, err := base64.StdEncoding.DecodeString(os.Getenv("AETHER_ENCRYPTION_KEY"))
 	if err != nil || len(key) != 32 {

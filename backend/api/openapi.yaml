@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Aether API
-  version: 0.1.0
+  version: 0.2.0
   description: |
     Aether self-service deployment platform API.
 
@@ -9,8 +9,8 @@ info:
     the sign-in endpoints. Browser clients call the API through the dashboard origin.
     Unsafe methods are rejected if the `Origin` header is present and not the dashboard origin.
 
-    Workspace-scoped routes return **404** to non-members (whether or not the workspace
-    exists) and **403** to members whose role lacks the permission.
+    Every project belongs to one user. Project routes return **404** to anyone but the
+    owner, whether or not the project exists, so project IDs cannot be probed.
 
     Every error has the shape `{"error": {"code", "message", "fields?", "request_id"}}`.
 servers:
@@ -18,9 +18,7 @@ servers:
 
 tags:
   - name: auth
-  - name: workspaces
   - name: projects
-  - name: environments
 
 paths:
   /openapi.yaml:
@@ -48,7 +46,7 @@ paths:
     get:
       tags: [auth]
       summary: Start GitHub sign-in (browser redirect)
-      description: Stores `state` and a PKCE verifier, sets a state cookie, and redirects to GitHub.
+      description: Puts `state`, a PKCE verifier and the return path in an AES-GCM encrypted HttpOnly cookie, and redirects to GitHub.
       parameters:
         - { name: next, in: query, schema: { type: string }, description: Relative path to return to after sign-in }
       responses:
@@ -106,148 +104,10 @@ paths:
         "200": { description: Current user, content: { application/json: { schema: { $ref: "#/components/schemas/Me" } } } }
         "401": { $ref: "#/components/responses/Error" }
 
-  /workspaces:
-    get:
-      tags: [workspaces]
-      summary: Workspaces the caller belongs to
-      security: [{ session: [] }]
-      responses:
-        "200":
-          description: Workspaces
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  workspaces: { type: array, items: { $ref: "#/components/schemas/Workspace" } }
-    post:
-      tags: [workspaces]
-      summary: Create a team workspace (caller becomes owner)
-      security: [{ session: [] }]
-      requestBody:
-        required: true
-        content: { application/json: { schema: { $ref: "#/components/schemas/WorkspaceInput" } } }
-      responses:
-        "201": { description: Created, content: { application/json: { schema: { $ref: "#/components/schemas/Workspace" } } } }
-        "422": { $ref: "#/components/responses/Error" }
-
-  /workspaces/{workspaceID}:
-    parameters: [{ $ref: "#/components/parameters/workspaceID" }]
-    get:
-      tags: [workspaces]
-      summary: Workspace with the caller's role and permissions
-      security: [{ session: [] }]
-      responses:
-        "200": { description: Workspace, content: { application/json: { schema: { $ref: "#/components/schemas/Workspace" } } } }
-        "404": { $ref: "#/components/responses/Error" }
-    patch:
-      tags: [workspaces]
-      summary: Rename (owner)
-      security: [{ session: [] }]
-      requestBody:
-        required: true
-        content: { application/json: { schema: { $ref: "#/components/schemas/WorkspaceInput" } } }
-      responses:
-        "200": { description: Updated, content: { application/json: { schema: { $ref: "#/components/schemas/Workspace" } } } }
-        "403": { $ref: "#/components/responses/Error" }
-    delete:
-      tags: [workspaces]
-      summary: Delete a team workspace and everything in it (owner)
-      security: [{ session: [] }]
-      responses:
-        "204": { description: Deleted }
-        "403": { $ref: "#/components/responses/Error" }
-        "409": { $ref: "#/components/responses/Error" }
-
-  /workspaces/{workspaceID}/members:
-    parameters: [{ $ref: "#/components/parameters/workspaceID" }]
-    get:
-      tags: [workspaces]
-      summary: Members and roles
-      security: [{ session: [] }]
-      responses:
-        "200":
-          description: Members
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  members: { type: array, items: { $ref: "#/components/schemas/Member" } }
-    post:
-      tags: [workspaces]
-      summary: Add an existing Aether user by login (owner, team workspaces only)
-      security: [{ session: [] }]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [login, role]
-              additionalProperties: false
-              properties:
-                login: { type: string }
-                role: { $ref: "#/components/schemas/Role" }
-      responses:
-        "201": { description: Added, content: { application/json: { schema: { $ref: "#/components/schemas/Member" } } } }
-        "409": { $ref: "#/components/responses/Error" }
-        "422": { $ref: "#/components/responses/Error" }
-
-  /workspaces/{workspaceID}/members/{userID}:
-    parameters:
-      - { $ref: "#/components/parameters/workspaceID" }
-      - { name: userID, in: path, required: true, schema: { type: string, format: uuid } }
-    patch:
-      tags: [workspaces]
-      summary: Change a member's role (owner; the last owner cannot be demoted)
-      security: [{ session: [] }]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [role]
-              additionalProperties: false
-              properties:
-                role: { $ref: "#/components/schemas/Role" }
-      responses:
-        "204": { description: Updated }
-        "409": { $ref: "#/components/responses/Error" }
-    delete:
-      tags: [workspaces]
-      summary: Remove a member (owner; the last owner cannot be removed)
-      security: [{ session: [] }]
-      responses:
-        "204": { description: Removed }
-        "409": { $ref: "#/components/responses/Error" }
-
-  /workspaces/{workspaceID}/audit-events:
-    parameters: [{ $ref: "#/components/parameters/workspaceID" }]
-    get:
-      tags: [workspaces]
-      summary: Audit log, newest first (owner)
-      security: [{ session: [] }]
-      parameters:
-        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
-        - { name: before, in: query, schema: { type: integer }, description: Keyset cursor from next_before }
-      responses:
-        "200":
-          description: Events
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  events: { type: array, items: { $ref: "#/components/schemas/AuditEvent" } }
-                  next_before: { type: [integer, "null"] }
-
-  /workspaces/{workspaceID}/projects:
-    parameters: [{ $ref: "#/components/parameters/workspaceID" }]
+  /projects:
     get:
       tags: [projects]
-      summary: Projects in the workspace
+      summary: The caller's projects, newest first
       security: [{ session: [] }]
       responses:
         "200":
@@ -258,128 +118,42 @@ paths:
                 type: object
                 properties:
                   projects: { type: array, items: { $ref: "#/components/schemas/Project" } }
+        "401": { $ref: "#/components/responses/Error" }
     post:
       tags: [projects]
-      summary: Import a repository as a project (developer+); creates three environments
+      summary: Create a project owned by the caller
       security: [{ session: [] }]
       requestBody:
         required: true
         content: { application/json: { schema: { $ref: "#/components/schemas/ProjectInput" } } }
       responses:
         "201": { description: Created, content: { application/json: { schema: { $ref: "#/components/schemas/Project" } } } }
-        "403": { $ref: "#/components/responses/Error" }
+        "400": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
 
-  /workspaces/{workspaceID}/projects/{projectID}:
-    parameters:
-      - { $ref: "#/components/parameters/workspaceID" }
-      - { $ref: "#/components/parameters/projectID" }
+  /projects/{projectID}:
+    parameters: [{ $ref: "#/components/parameters/projectID" }]
     get:
       tags: [projects]
-      summary: Project with environments
+      summary: One project
       security: [{ session: [] }]
       responses:
         "200": { description: Project, content: { application/json: { schema: { $ref: "#/components/schemas/Project" } } } }
         "404": { $ref: "#/components/responses/Error" }
     patch:
       tags: [projects]
-      summary: Update build settings (developer+); slug and repository are immutable
+      summary: Change settings (send only the fields that change; slug and repository are fixed)
       security: [{ session: [] }]
       requestBody:
         required: true
         content: { application/json: { schema: { $ref: "#/components/schemas/ProjectInput" } } }
       responses:
         "200": { description: Updated, content: { application/json: { schema: { $ref: "#/components/schemas/Project" } } } }
+        "404": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
     delete:
       tags: [projects]
-      summary: Delete the project (owner)
-      security: [{ session: [] }]
-      responses:
-        "204": { description: Deleted }
-        "403": { $ref: "#/components/responses/Error" }
-
-  /workspaces/{workspaceID}/projects/{projectID}/environments:
-    parameters:
-      - { $ref: "#/components/parameters/workspaceID" }
-      - { $ref: "#/components/parameters/projectID" }
-    get:
-      tags: [environments]
-      summary: development, staging and production configuration
-      security: [{ session: [] }]
-      responses:
-        "200":
-          description: Environments
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  environments: { type: array, items: { $ref: "#/components/schemas/Environment" } }
-
-  /workspaces/{workspaceID}/projects/{projectID}/environments/{environment}:
-    parameters:
-      - { $ref: "#/components/parameters/workspaceID" }
-      - { $ref: "#/components/parameters/projectID" }
-      - { $ref: "#/components/parameters/environment" }
-    patch:
-      tags: [environments]
-      summary: Partially update branch, resources, replicas, auto-deploy (developer+)
-      security: [{ session: [] }]
-      requestBody:
-        required: true
-        content: { application/json: { schema: { $ref: "#/components/schemas/EnvironmentInput" } } }
-      responses:
-        "200": { description: Updated, content: { application/json: { schema: { $ref: "#/components/schemas/Environment" } } } }
-        "422": { $ref: "#/components/responses/Error" }
-
-  /workspaces/{workspaceID}/projects/{projectID}/environments/{environment}/variables:
-    parameters:
-      - { $ref: "#/components/parameters/workspaceID" }
-      - { $ref: "#/components/parameters/projectID" }
-      - { $ref: "#/components/parameters/environment" }
-    get:
-      tags: [environments]
-      summary: Variables; secret values are always null
-      security: [{ session: [] }]
-      responses:
-        "200":
-          description: Variables
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  variables: { type: array, items: { $ref: "#/components/schemas/Variable" } }
-
-  /workspaces/{workspaceID}/projects/{projectID}/environments/{environment}/variables/{key}:
-    parameters:
-      - { $ref: "#/components/parameters/workspaceID" }
-      - { $ref: "#/components/parameters/projectID" }
-      - { $ref: "#/components/parameters/environment" }
-      - { name: key, in: path, required: true, schema: { type: string, pattern: "^[A-Za-z_][A-Za-z0-9_]{0,127}$" } }
-    put:
-      tags: [environments]
-      summary: Create or replace a variable (developer+). Values are encrypted at rest.
-      security: [{ session: [] }]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [value]
-              additionalProperties: false
-              properties:
-                value: { type: string, maxLength: 32768 }
-                is_secret: { type: boolean, default: false }
-      responses:
-        "200": { description: Replaced, content: { application/json: { schema: { $ref: "#/components/schemas/Variable" } } } }
-        "201": { description: Created, content: { application/json: { schema: { $ref: "#/components/schemas/Variable" } } } }
-        "422": { $ref: "#/components/responses/Error" }
-    delete:
-      tags: [environments]
-      summary: Delete a variable (developer+)
+      summary: Delete a project
       security: [{ session: [] }]
       responses:
         "204": { description: Deleted }
@@ -393,13 +167,7 @@ components:
       name: aether_session
 
   parameters:
-    workspaceID: { name: workspaceID, in: path, required: true, schema: { type: string, format: uuid } }
     projectID: { name: projectID, in: path, required: true, schema: { type: string, format: uuid } }
-    environment:
-      name: environment
-      in: path
-      required: true
-      schema: { type: string, enum: [development, staging, production] }
 
   responses:
     Error:
@@ -419,7 +187,6 @@ components:
                   request_id: { type: string }
 
   schemas:
-    Role: { type: string, enum: [owner, developer, viewer] }
     Me:
       type: object
       properties:
@@ -429,103 +196,36 @@ components:
         email: { type: [string, "null"] }
         avatar_url: { type: string }
         is_dev_account: { type: boolean }
-    WorkspaceInput:
-      type: object
-      required: [name]
-      additionalProperties: false
-      properties:
-        name: { type: string, minLength: 1, maxLength: 64 }
-    Workspace:
-      type: object
-      properties:
-        id: { type: string, format: uuid }
-        slug: { type: string }
-        name: { type: string }
-        is_personal: { type: boolean }
-        role: { $ref: "#/components/schemas/Role" }
-        permissions: { type: array, items: { type: string } }
-        project_count: { type: integer }
-        member_count: { type: integer }
-        created_at: { type: string, format: date-time }
-    Member:
-      type: object
-      properties:
-        user_id: { type: string, format: uuid }
-        login: { type: string }
-        name: { type: string }
-        avatar_url: { type: string }
-        role: { $ref: "#/components/schemas/Role" }
-        joined_at: { type: string, format: date-time }
-    AuditEvent:
-      type: object
-      properties:
-        id: { type: integer }
-        action: { type: string }
-        target_type: { type: string }
-        target_id: { type: string }
-        metadata: { type: object }
-        actor_login: { type: [string, "null"] }
-        actor_avatar_url: { type: [string, "null"] }
-        request_id: { type: string }
-        created_at: { type: string, format: date-time }
     ProjectInput:
       type: object
       additionalProperties: false
       properties:
         name: { type: string, maxLength: 64 }
-        slug: { type: string, pattern: "^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$", description: Create only; derived from name if omitted }
+        slug: { type: string, pattern: "^[a-z0-9]([a-z0-9-]{0,28}[a-z0-9])?$", description: Create only; derived from name if omitted }
         repo_full_name: { type: string, examples: [octo/hello-world], description: Create only }
-        default_branch: { type: string, default: main }
+        branch: { type: string, default: main, description: Pushes to this branch are deployed }
         dockerfile_path: { type: string, default: Dockerfile }
         build_context: { type: string, default: "." }
-        port: { type: integer, minimum: 1, maximum: 65535 }
-        health_check_path: { type: string, default: /healthz }
+        port: { type: integer, minimum: 1, maximum: 65535, description: Port the container listens on }
+        health_check_path: { type: string, default: /healthz, description: Used by Kubernetes readiness and liveness probes }
+        replicas: { type: integer, minimum: 1, maximum: 5, default: 1 }
+        cpu_millicores: { type: integer, minimum: 50, maximum: 2000, default: 250 }
+        memory_mib: { type: integer, minimum: 64, maximum: 4096, default: 256 }
     Project:
       type: object
       properties:
         id: { type: string, format: uuid }
-        workspace_id: { type: string, format: uuid }
         slug: { type: string }
         name: { type: string }
         repo_full_name: { type: string }
-        default_branch: { type: string }
+        branch: { type: string }
         dockerfile_path: { type: string }
         build_context: { type: string }
         port: { type: integer }
         health_check_path: { type: string }
+        replicas: { type: integer }
+        cpu_millicores: { type: integer }
+        memory_mib: { type: integer }
+        namespace: { type: string, description: "Kubernetes namespace, aether-<slug>-<id prefix>" }
         created_at: { type: string, format: date-time }
-        updated_at: { type: string, format: date-time }
-        environments: { type: array, items: { $ref: "#/components/schemas/Environment" } }
-    EnvironmentInput:
-      type: object
-      additionalProperties: false
-      properties:
-        branch: { type: string }
-        cpu_request_millicores: { type: integer, minimum: 10, maximum: 8000 }
-        cpu_limit_millicores: { type: integer, minimum: 10, maximum: 8000 }
-        memory_request_mib: { type: integer, minimum: 16, maximum: 16384 }
-        memory_limit_mib: { type: integer, minimum: 16, maximum: 16384 }
-        min_replicas: { type: integer, minimum: 0, maximum: 20 }
-        max_replicas: { type: integer, minimum: 1, maximum: 20 }
-        auto_deploy: { type: boolean }
-    Environment:
-      type: object
-      properties:
-        name: { type: string, enum: [development, staging, production] }
-        branch: { type: string }
-        namespace: { type: string }
-        cpu_request_millicores: { type: integer }
-        cpu_limit_millicores: { type: integer }
-        memory_request_mib: { type: integer }
-        memory_limit_mib: { type: integer }
-        min_replicas: { type: integer }
-        max_replicas: { type: integer }
-        auto_deploy: { type: boolean }
-        updated_at: { type: string, format: date-time }
-    Variable:
-      type: object
-      properties:
-        key: { type: string }
-        value: { type: [string, "null"], description: Always null when is_secret is true }
-        is_secret: { type: boolean }
         updated_at: { type: string, format: date-time }

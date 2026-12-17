@@ -1,4 +1,4 @@
-import { ArrowRight, Box, GitBranch, GitCommitHorizontal, ShieldCheck, Activity, RotateCcw, FlaskConical, ScanSearch } from "lucide-react";
+import { ArrowRight, Box, GitBranch, GitCommitHorizontal, ShieldCheck, Activity, RotateCcw, FlaskConical, LineChart } from "lucide-react";
 import Link from "next/link";
 
 import { Logo } from "@/components/app/logo";
@@ -6,17 +6,17 @@ import { Button } from "@/components/ui/button";
 
 const pipeline = [
   { icon: GitCommitHorizontal, label: "Push", detail: "Commit to a tracked branch" },
-  { icon: FlaskConical, label: "Test & scan", detail: "Tests and Gitleaks on GitHub runners" },
-  { icon: Box, label: "Build", detail: "Image built, Trivy-gated, pushed to GHCR" },
-  { icon: GitBranch, label: "GitOps", detail: "Digest committed to the desired state" },
-  { icon: Activity, label: "Reconcile", detail: "Argo CD rolls it out to Kubernetes" },
+  { icon: FlaskConical, label: "Test", detail: "Your tests run on GitHub Actions" },
+  { icon: Box, label: "Build", detail: "Docker image pushed to GHCR, tagged by commit" },
+  { icon: GitBranch, label: "GitOps", detail: "Aether commits the new tag to Git" },
+  { icon: Activity, label: "Deploy", detail: "Argo CD rolls it out to Kubernetes" },
 ];
 
 const features = [
   {
     icon: ShieldCheck,
     title: "Nothing untrusted runs on the platform",
-    body: "Builds happen on isolated GitHub Actions runners. Aether only reads results, so a malicious Dockerfile never executes next to platform credentials.",
+    body: "Tests and builds run on GitHub Actions runners. Aether only reads the results, and a build whose tests fail is never deployed.",
   },
   {
     icon: GitBranch,
@@ -26,12 +26,12 @@ const features = [
   {
     icon: RotateCcw,
     title: "Rollback is a commit",
-    body: "Returning to a known-good release rewrites one image digest in Git. Loop protection stops a failing release from bouncing back and forth.",
+    body: "Going back to a version that worked means writing its image tag to Git again. Argo CD does the rest, exactly like a normal deploy.",
   },
   {
-    icon: ScanSearch,
-    title: "Gates that fail closed",
-    body: "Failing tests, leaked secrets or vulnerabilities above your threshold stop the pipeline. A failed gate is a failed deployment, never a warning.",
+    icon: LineChart,
+    title: "See what is running",
+    body: "Deployment history, pod status, logs and Prometheus metrics for every project, with Grafana one click away.",
   },
 ];
 
@@ -60,7 +60,7 @@ export default function Landing() {
             From <span className="text-primary">git push</span> to a healthy Kubernetes service.
           </h1>
           <p className="mt-6 max-w-2xl text-lg text-muted-foreground text-pretty">
-            Connect a repository and Aether wires up CI, image scanning, GitOps and rollouts for you, without anyone writing a Kubernetes manifest.
+            Push code and Aether takes it from a GitHub Actions build to a running Kubernetes service through GitOps, then shows you its health, logs and metrics.
           </p>
           <div className="mt-8 flex flex-wrap gap-3">
             <Button size="lg" asChild>
@@ -101,7 +101,7 @@ export default function Landing() {
       <footer className="border-t">
         <div className="mx-auto flex max-w-6xl items-center justify-between px-6 py-6 text-sm text-muted-foreground">
           <Logo className="text-foreground" />
-          <span>Go · PostgreSQL · Kubernetes · Argo CD</span>
+          <span>Go · Next.js · GitHub Actions · Kubernetes · Argo CD · Prometheus</span>
         </div>
       </footer>
     </div>

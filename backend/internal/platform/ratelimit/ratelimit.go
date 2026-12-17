@@ -1,61 +1,68 @@
-// Package ratelimit implements a fixed-window counter in Redis.
+// Package ratelimit is a fixed-window rate limiter kept in memory.
 //
-// Each (bucket, key, window) gets one Redis key: INCR it, and set its expiry the
-// first time it is created. A fixed window allows up to 2x the limit across a window
-// boundary; that is acceptable for abuse protection and keeps the algorithm to two
-// Redis commands that are easy to reason about. Because the counter lives in Redis,
-// the limit holds across all API replicas.
+// Each key (an IP address or a user ID) may make at most `limit` requests per window.
+// Counters live in this process, so with several API replicas each replica counts
+// separately; for one replica on a laptop or a small cluster that is fine, and it keeps
+// Redis out of the stack. Old windows are swept once a minute.
 package ratelimit
 
 import (
-	"context"
-	"fmt"
-	"log/slog"
+	"math"
 	"net/http"
 	"strconv"
+	"sync"
 	"time"
-
-	"github.com/redis/go-redis/v9"
 
 	"aether/internal/platform/httpx"
 )
 
 type Limiter struct {
-	rdb *redis.Client
+	limit  int
+	window time.Duration
+	now    func() time.Time
+
+	mu     sync.Mutex
+	counts map[string]*bucket
+	lastGC time.Time
 }
 
-func New(rdb *redis.Client) *Limiter { return &Limiter{rdb: rdb} }
-
-type Result struct {
-	Allowed   bool
-	Remaining int
-	RetryIn   time.Duration
+type bucket struct {
+	start time.Time
+	n     int
 }
 
-func (l *Limiter) Allow(ctx context.Context, bucket, key string, limit int, window time.Duration) (Result, error) {
-	now := time.Now()
-	windowStart := now.Truncate(window)
-	rkey := fmt.Sprintf("rl:%s:%s:%d", bucket, key, windowStart.Unix())
-	pipe := l.rdb.TxPipeline()
-	incr := pipe.Incr(ctx, rkey)
-	pipe.ExpireNX(ctx, rkey, window+time.Second)
-	if _, err := pipe.Exec(ctx); err != nil {
-		return Result{}, err
+func New(limit int, window time.Duration) *Limiter {
+	return &Limiter{limit: limit, window: window, now: time.Now, counts: map[string]*bucket{}}
+}
+
+// Allow records one request for key and reports whether it is within the limit, and
+// if not, how long until the window resets.
+func (l *Limiter) Allow(key string) (bool, time.Duration) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := l.now()
+	if now.Sub(l.lastGC) > time.Minute {
+		for k, b := range l.counts {
+			if now.Sub(b.start) >= l.window {
+				delete(l.counts, k)
+			}
+		}
+		l.lastGC = now
 	}
-	n := int(incr.Val())
-	return Result{
-		Allowed:   n <= limit,
-		Remaining: max(0, limit-n),
-		RetryIn:   windowStart.Add(window).Sub(now),
-	}, nil
+	b, ok := l.counts[key]
+	if !ok || now.Sub(b.start) >= l.window {
+		b = &bucket{start: now}
+		l.counts[key] = b
+	}
+	b.n++
+	if b.n > l.limit {
+		return false, b.start.Add(l.window).Sub(now)
+	}
+	return true, 0
 }
 
-// KeyFunc picks what a limit is counted per (an IP, a user ID). An empty key skips limiting.
-type KeyFunc func(*http.Request) string
-
-// Middleware enforces the limit. If Redis is unavailable it fails open and logs:
-// a Redis outage should degrade abuse protection, not take the whole API down.
-func (l *Limiter) Middleware(bucket string, limit int, window time.Duration, keyFn KeyFunc) func(http.Handler) http.Handler {
+// Middleware applies the limiter to requests, keyed by keyFn. An empty key is not limited.
+func (l *Limiter) Middleware(keyFn func(*http.Request) string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			key := keyFn(r)
@@ -63,17 +70,10 @@ func (l *Limiter) Middleware(bucket string, limit int, window time.Duration, key
 				next.ServeHTTP(w, r)
 				return
 			}
-			res, err := l.Allow(r.Context(), bucket, key, limit, window)
-			if err != nil {
-				slog.WarnContext(r.Context(), "rate limiter unavailable, allowing request", "bucket", bucket, "err", err)
-				next.ServeHTTP(w, r)
-				return
-			}
-			w.Header().Set("X-RateLimit-Limit", strconv.Itoa(limit))
-			w.Header().Set("X-RateLimit-Remaining", strconv.Itoa(res.Remaining))
-			if !res.Allowed {
-				w.Header().Set("Retry-After", strconv.Itoa(int(res.RetryIn.Seconds())+1))
-				httpx.WriteError(w, r, &httpx.Error{Status: http.StatusTooManyRequests, Code: "rate_limited", Message: "Too many requests. Try again shortly."})
+			if ok, wait := l.Allow(key); !ok {
+				w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(wait.Seconds()))))
+				httpx.WriteError(w, r, &httpx.Error{Status: http.StatusTooManyRequests, Code: "rate_limited",
+					Message: "Too many requests. Try again shortly."})
 				return
 			}
 			next.ServeHTTP(w, r)
@@ -81,10 +81,10 @@ func (l *Limiter) Middleware(bucket string, limit int, window time.Duration, key
 	}
 }
 
-// ByIP counts per client IP.
+// ByIP keys on the client IP resolved by httpx.RequestContext.
 func ByIP(r *http.Request) string {
 	if ip := httpx.ClientIP(r.Context()); ip != nil {
 		return ip.String()
 	}
-	return "unknown"
+	return ""
 }

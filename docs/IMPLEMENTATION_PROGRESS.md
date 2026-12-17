@@ -1,48 +1,51 @@
 # Implementation Progress
 
-Only things that were implemented **and** verified are marked done. "Verified" says how.
+Only things that were implemented **and** verified are marked done. "Verified by" says how.
+Plan: [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md). The larger original design is saved in
+[archive/](archive/README.md) and on the `full-version` branch.
 
-## Phase 1: Foundation ✅ (2026-12-17)
+| Step | Status |
+|---|---|
+| S1. Simplify the foundation | ✅ 2026-12-17 |
+| S2. CI (example app, workflow, GitHub poller, deployment history) | 🔜 next |
+| S3. CD with GitOps (Kind, Argo CD, Helm chart, rollout watching) | 🔜 |
+| S4. Operate (status, logs, rollback, health checks) | 🔜 |
+| S5. Monitor (Prometheus, Grafana) | 🔜 |
+| S6. Cloud with Terraform (optional, approval required) | 🔜 |
+| S7. Polish | 🔜 |
+
+## S1. Simplify the foundation ✅
+
+Started from Phase 1 of the larger design and removed workspaces, members and roles, the three
+environments per project, encrypted variables, the audit log, the Asynq worker and Redis.
 
 | Item | Status | Verified by |
 |---|---|---|
-| Monorepo layout, Makefile, `.env.example`, Docker Compose | ✅ | `make up`, `docker compose --profile app up --build --wait`: all 5 containers healthy |
-| Go API (chi) with structured logging, request IDs, recovery, security headers, graceful shutdown | ✅ | Integration tests; manual SIGTERM |
-| Go worker (Asynq) with periodic expired-session cleanup | ✅ | `TestCleanupSessionsJob` (runs twice: idempotent); task enqueued against the containerized worker and processed (`expired sessions removed` in logs) |
-| PostgreSQL schema, goose migrations under advisory lock, sqlc queries | ✅ | `TestMigrationsAreIdempotent`; CI checks `sqlc diff` |
-| GitHub sign-in (OAuth with state cookie + PKCE) | ✅ code, ⚠️ not yet run against real GitHub | `TestGitHubOAuthFlow` (fake GitHub that checks PKCE), `TestOAuthClient` (real HTTP client vs. httptest server). Needs your GitHub App credentials for a live check. |
-| Development login (guarded) | ✅ | Integration tests; browser |
-| Server-side sessions, logout, sliding expiry | ✅ | `TestSessionCookieIsHardenedAndStoredHashed`, `TestLogoutRevokesSession` |
-| Personal and team workspaces; owner/developer/viewer roles | ✅ | `TestRolePolicy`, `TestRoleEnforcement`, `TestPersonalWorkspaceRules`; browser (viewer sees read-only UI) |
-| Tenant isolation | ✅ | `TestWorkspaceIsolation`; browser (other user's project → "Not found", all API calls 404) |
-| Projects with three environments, namespace naming, validation | ✅ | `TestProjectLifecycle`, `TestProjectInputValidation`, unit tests; browser |
-| Environment configuration (branch, CPU/memory, replicas, auto-deploy) | ✅ | Integration + browser (invalid min>max shows field error; valid save persists) |
-| Encrypted variables, write-only secrets | ✅ | `TestSecretVariablesAreWriteOnlyAndEncrypted`; browser network response shows `value: null` |
-| Audit log (transactional) with keyset pagination | ✅ | `TestAuditTrail`; browser |
-| Rate limiting, Origin/CSRF check | ✅ | `TestRateLimitOnAuthRoutes`, `TestCrossOriginMutationRejected` |
-| OpenAPI spec kept in sync with router | ✅ | `TestOpenAPIMatchesRouter` |
-| Deployment state machine (pure logic) | ✅ | 9 table-driven tests, 96.7% coverage |
-| Next.js dashboard: landing, sign-in, workspace overview, repository import, project overview, environment configuration, workspace settings (general, members, audit) | ✅ | Production build, ESLint, `tsc`, 17 Vitest tests, manual walkthrough in a browser (desktop + 375 px mobile) |
-| CI workflow for this repository | ✅ written, ⚠️ not yet run on GitHub | Each step was run locally; it runs on GitHub once the repo is pushed |
+| One Go binary + PostgreSQL; Docker Compose with 3 containers (postgres, api, web) | ✅ | `docker compose --profile app up --build --wait`: all healthy; `/readyz` → `{"postgres":"ok"}` |
+| Schema: users, github_tokens, sessions, projects (one migration) | ✅ | `TestMigrationsAreIdempotent`; CI checks `sqlc diff` |
+| GitHub sign-in with `state` + PKCE, state kept in an AES-GCM encrypted HttpOnly cookie (no Redis) | ✅ code, ⚠️ not yet run against real GitHub | `TestGitHubOAuthFlow` (fake GitHub that checks PKCE; login CSRF and replay rejected), `TestOAuthStateCookieIsEncryptedAndTamperProof`, `TestOAuthClient`. A live check needs your GitHub App credentials. |
+| GitHub token encrypted at rest | ✅ | `TestGitHubOAuthFlow` checks the stored bytes contain no `ghu_` token |
+| Development login (guarded) | ✅ | `TestDevLogin`; browser |
+| Server-side sessions, logout, sliding expiry, hourly cleanup loop | ✅ | `TestSessionCookieIsHardenedAndStoredHashed`, `TestLogoutRevokesSession`, `TestExpiredSessionCleanup`; API log shows `expired sessions removed` at start-up |
+| Projects owned by one user (create, list, get, edit, delete), Kubernetes namespace per project | ✅ | `TestProjectLifecycle`, `TestProjectInputValidation`, unit tests; browser |
+| Ownership: another user's project is "not found" | ✅ | `TestProjectsArePrivateToTheirOwner` (GET/PATCH/DELETE by non-owner → 404, project unchanged). Mutation check: removing the `owner_id` condition from the SQL makes it fail. Browser: bob opening alice's project URL sees "Not found". |
+| In-memory rate limiting (per IP on sign-in, per user on the API) | ✅ | `TestRateLimitOnAuthRoutes`, `ratelimit` unit test (window reset, sweeping old keys) |
+| Origin/CSRF check, strict JSON decoding, security headers | ✅ | `TestCrossOriginMutationRejected`, `TestProjectInputValidation`, `TestHealthAndReadiness` |
+| Deployment status rules (building → deploying → healthy / failed) | ✅ pure logic | `state_test.go`, 100% coverage. Used from S2. |
+| OpenAPI spec matches the router | ✅ | `TestOpenAPIMatchesRouter` |
+| Dashboard: landing, sign-in, overview, new project, project page (settings, edit, delete) | ✅ | Production build, ESLint, `tsc`, 15 Vitest tests; browser walkthrough: sign-in, server validation error shown next to the field, create, edit, cross-user 404 |
+| CI workflow for this repository | ✅ written, ⚠️ not yet run on GitHub | Each step runs locally; it runs on GitHub once the repository is pushed |
+
+**Bug found during the browser check and fixed:** saving the edit dialog failed with
+"Unknown field id" because the form sent the whole project object and the API rejects unknown
+fields. The form now sends only editable fields. A component test checks the exact payload keys.
 
 ### Test totals (last run)
 
-- Go: 7 unit-test packages + 18 integration tests against real PostgreSQL 17 and Redis 7.4, all passing with `-race`.
-- Frontend: 17 tests in 4 files, all passing.
+- Go: 7 unit-test packages + 15 integration tests against real PostgreSQL 17, all passing with `-race`.
+- Frontend: 15 tests in 3 files, all passing.
 
-### Not in Phase 1 (deliberately)
+### Deliberately not shown yet
 
-Pages that need deployment data (deployment history and details, live logs, metrics,
-infrastructure, security reports) are **not built yet** rather than shown with placeholder data.
-They arrive with the phases that produce real data. The project overview shows an honest
-"Not deployed yet" state.
-
-## Phase 2: CI pipeline 🔜
-
-Needs from you: GitHub App (App ID, private key, webhook secret, client ID/secret), a webhook
-tunnel (smee.io / cloudflared / ngrok), and a test repository. See
-[IMPLEMENTATION_PLAN.md §3](IMPLEMENTATION_PLAN.md#3-external-credentials-and-manual-setup).
-
-## Phases 3–7 🔜
-
-See [IMPLEMENTATION_PLAN.md §8](IMPLEMENTATION_PLAN.md#8-phases-and-order-of-work).
+The project page's **Deployments** card shows "Not deployed yet". There is no deployment data
+until S2, and the dashboard never shows made-up numbers.

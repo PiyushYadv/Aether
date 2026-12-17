@@ -22,13 +22,13 @@ export function formatDateTime(iso: string): string {
 export const cpu = (m: number) => (m >= 1000 ? `${(m / 1000).toFixed(m % 1000 ? 1 : 0)} vCPU` : `${m}m`);
 export const mem = (mib: number) => (mib >= 1024 ? `${(mib / 1024).toFixed(mib % 1024 ? 1 : 0)} GiB` : `${mib} MiB`);
 
-// slugify mirrors the backend's workspaces.Slugify so the form preview matches what the API stores.
+// slugify mirrors the backend's projects.Slugify so the form preview matches what the API stores.
 export function slugify(s: string): string {
   const out = s
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "")
-    .slice(0, 40)
+    .slice(0, 30)
     .replace(/-+$/, "");
   return out;
 }

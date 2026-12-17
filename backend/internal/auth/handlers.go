@@ -1,12 +1,10 @@
 package auth
 
 import (
-	"context"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -15,9 +13,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/redis/go-redis/v9"
 
-	"aether/internal/audit"
 	"aether/internal/config"
 	"aether/internal/database"
 	"aether/internal/database/db"
@@ -26,35 +22,33 @@ import (
 	"aether/internal/platform/httpx"
 )
 
-// Provisioner creates the personal workspace for a new user. It is an interface so the
-// auth module does not import the workspaces module (which already imports auth).
-type Provisioner interface {
-	CreatePersonalWorkspace(ctx context.Context, q *db.Queries, userID uuid.UUID, login string) error
-}
-
 type Handler struct {
-	cfg         config.Config
-	store       *database.Store
-	rdb         *redis.Client
-	sessions    *Sessions
-	github      github.OAuth // nil when no GitHub App is configured
-	cipher      *crypto.Cipher
-	provisioner Provisioner
+	cfg      config.Config
+	store    *database.Store
+	sessions *Sessions
+	github   github.OAuth // nil when GitHub sign-in is not configured
+	cipher   *crypto.Cipher
 }
 
-func NewHandler(cfg config.Config, store *database.Store, rdb *redis.Client, sessions *Sessions,
-	gh github.OAuth, cipher *crypto.Cipher, prov Provisioner) *Handler {
-	return &Handler{cfg: cfg, store: store, rdb: rdb, sessions: sessions, github: gh, cipher: cipher, provisioner: prov}
+func NewHandler(cfg config.Config, store *database.Store, sessions *Sessions, gh github.OAuth, cipher *crypto.Cipher) *Handler {
+	return &Handler{cfg: cfg, store: store, sessions: sessions, github: gh, cipher: cipher}
 }
 
 const (
-	stateCookie = "aether_oauth_state"
+	stateCookie = "aether_oauth"
+	statePath   = "/api/v1/auth/github"
 	stateTTL    = 10 * time.Minute
+	stateAAD    = "oauth_state"
 )
 
+// oauthState travels in an encrypted, HttpOnly cookie between the login redirect and
+// the callback. Encryption (AES-GCM) means the browser can neither read the PKCE
+// verifier nor change the post-login redirect.
 type oauthState struct {
+	State    string `json:"s"`
 	Verifier string `json:"v"`
 	Next     string `json:"n"`
+	Expires  int64  `json:"e"`
 }
 
 func (h *Handler) DevLoginEnabled() bool { return h.cfg.DevLogin && h.cfg.IsDevelopment() }
@@ -66,22 +60,24 @@ func (h *Handler) Providers(w http.ResponseWriter, r *http.Request) error {
 }
 
 // GitHubLogin starts the OAuth flow. Two protections are set up here:
-//   - state: random, stored server-side in Redis AND in a cookie on this browser. The
-//     callback must present both, which stops an attacker from completing a login
-//     they started in the victim's browser (login CSRF).
-//   - PKCE: the code_verifier never leaves the server, so a stolen authorization code
-//     cannot be redeemed by anyone else.
+//   - state: a random value sent to GitHub and also kept in a cookie on this browser.
+//     The callback must carry the same value, which stops an attacker from finishing,
+//     in the victim's browser, a login they started themselves (login CSRF).
+//   - PKCE: GitHub gets only a hash of the verifier; the verifier itself is needed to
+//     redeem the code, so a stolen authorization code is useless on its own.
 func (h *Handler) GitHubLogin(w http.ResponseWriter, r *http.Request) error {
 	if h.github == nil {
 		return httpx.NotFound("GitHub sign-in is not configured on this server.")
 	}
 	state, verifier := NewToken(), NewToken()
-	payload, _ := json.Marshal(oauthState{Verifier: verifier, Next: safeNext(r.URL.Query().Get("next"))})
-	if err := h.rdb.Set(r.Context(), "oauth:state:"+state, payload, stateTTL).Err(); err != nil {
+	payload, _ := json.Marshal(oauthState{State: state, Verifier: verifier,
+		Next: safeNext(r.URL.Query().Get("next")), Expires: time.Now().Add(stateTTL).Unix()})
+	enc, err := h.cipher.Encrypt(payload, []byte(stateAAD))
+	if err != nil {
 		return err
 	}
 	http.SetCookie(w, &http.Cookie{
-		Name: stateCookie, Value: state, Path: "/api/v1/auth/github", MaxAge: int(stateTTL.Seconds()),
+		Name: stateCookie, Value: base64.RawURLEncoding.EncodeToString(enc), Path: statePath, MaxAge: int(stateTTL.Seconds()),
 		HttpOnly: true, Secure: h.cfg.CookieSecure(), SameSite: http.SameSiteLaxMode,
 	})
 	sum := sha256.Sum256([]byte(verifier))
@@ -97,7 +93,7 @@ func (h *Handler) GitHubCallback(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			slog.WarnContext(r.Context(), "github sign-in failed", "reason", code, "err", err)
 		}
-		http.SetCookie(w, &http.Cookie{Name: stateCookie, Path: "/api/v1/auth/github", MaxAge: -1})
+		h.clearState(w)
 		http.Redirect(w, r, h.cfg.Origin()+"/login?error="+url.QueryEscape(code), http.StatusFound)
 		return nil
 	}
@@ -109,21 +105,15 @@ func (h *Handler) GitHubCallback(w http.ResponseWriter, r *http.Request) error {
 		return fail("github_denied", nil)
 	}
 	state, code := q.Get("state"), q.Get("code")
-	c, err := r.Cookie(stateCookie)
-	if state == "" || code == "" || err != nil || subtle.ConstantTimeCompare([]byte(c.Value), []byte(state)) != 1 {
+	st, ok := h.readState(r)
+	if !ok || state == "" || code == "" || subtle.ConstantTimeCompare([]byte(st.State), []byte(state)) != 1 {
 		return fail("state_mismatch", nil)
 	}
-	// GETDEL makes the state single-use even if the callback is replayed.
-	raw, err := h.rdb.GetDel(r.Context(), "oauth:state:"+state).Bytes()
-	if errors.Is(err, redis.Nil) {
+	if time.Now().Unix() > st.Expires {
 		return fail("state_expired", nil)
-	} else if err != nil {
-		return fail("server_error", err)
 	}
-	var st oauthState
-	if err := json.Unmarshal(raw, &st); err != nil {
-		return fail("server_error", err)
-	}
+	// Clearing the cookie makes the state single-use: a replayed callback has no cookie.
+	h.clearState(w)
 	tok, err := h.github.Exchange(r.Context(), code, st.Verifier, h.cfg.OAuthCallbackURL())
 	if err != nil {
 		return fail("exchange_failed", err)
@@ -135,9 +125,30 @@ func (h *Handler) GitHubCallback(w http.ResponseWriter, r *http.Request) error {
 	if err := h.signInGitHubUser(w, r, gu, tok); err != nil {
 		return fail("server_error", err)
 	}
-	http.SetCookie(w, &http.Cookie{Name: stateCookie, Path: "/api/v1/auth/github", MaxAge: -1})
 	http.Redirect(w, r, h.cfg.Origin()+st.Next, http.StatusFound)
 	return nil
+}
+
+func (h *Handler) readState(r *http.Request) (oauthState, bool) {
+	var st oauthState
+	c, err := r.Cookie(stateCookie)
+	if err != nil {
+		return st, false
+	}
+	enc, err := base64.RawURLEncoding.DecodeString(c.Value)
+	if err != nil {
+		return st, false
+	}
+	raw, err := h.cipher.Decrypt(enc, []byte(stateAAD))
+	if err != nil {
+		return st, false // tampered or from another server key
+	}
+	return st, json.Unmarshal(raw, &st) == nil
+}
+
+func (h *Handler) clearState(w http.ResponseWriter) {
+	http.SetCookie(w, &http.Cookie{Name: stateCookie, Path: statePath, MaxAge: -1, HttpOnly: true,
+		Secure: h.cfg.CookieSecure(), SameSite: http.SameSiteLaxMode})
 }
 
 func (h *Handler) signInGitHubUser(w http.ResponseWriter, r *http.Request, gu github.User, tok github.Token) error {
@@ -152,11 +163,6 @@ func (h *Handler) signInGitHubUser(w http.ResponseWriter, r *http.Request, gu gi
 		})
 		if err != nil {
 			return err
-		}
-		if u.Inserted {
-			if err := h.provisioner.CreatePersonalWorkspace(ctx, q, u.ID, u.Login); err != nil {
-				return err
-			}
 		}
 		aad := "github_token:" + u.ID.String()
 		access, err := h.cipher.EncryptString(tok.AccessToken, aad)
@@ -175,11 +181,7 @@ func (h *Handler) signInGitHubUser(w http.ResponseWriter, r *http.Request, gu gi
 		}); err != nil {
 			return err
 		}
-		if err := h.sessions.Create(ctx, q, w, r, u.ID); err != nil {
-			return err
-		}
-		return audit.Record(ctx, q, audit.Event{ActorID: &u.ID, Action: audit.UserSignedIn, TargetType: "user", TargetID: u.ID.String(),
-			Metadata: map[string]any{"method": "github", "new_user": u.Inserted}})
+		return h.sessions.Create(ctx, q, w, r, u.ID)
 	})
 }
 
@@ -204,16 +206,7 @@ func (h *Handler) DevLogin(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
-		if u.Inserted {
-			if err := h.provisioner.CreatePersonalWorkspace(ctx, q, u.ID, in.Login); err != nil {
-				return err
-			}
-		}
 		if err := h.sessions.Create(ctx, q, w, r, u.ID); err != nil {
-			return err
-		}
-		if err := audit.Record(ctx, q, audit.Event{ActorID: &u.ID, Action: audit.UserSignedIn, TargetType: "user", TargetID: u.ID.String(),
-			Metadata: map[string]any{"method": "dev_login", "new_user": u.Inserted}}); err != nil {
 			return err
 		}
 		httpx.WriteJSON(w, http.StatusOK, toMe(User{ID: u.ID, Login: u.Login, Name: u.Name, Email: u.Email, AvatarURL: u.AvatarUrl}))
@@ -222,11 +215,7 @@ func (h *Handler) DevLogin(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (h *Handler) Logout(w http.ResponseWriter, r *http.Request) error {
-	u := MustUser(r.Context())
 	if err := h.sessions.Destroy(r.Context(), w, r); err != nil {
-		return err
-	}
-	if err := audit.Record(r.Context(), h.store.Q, audit.Event{ActorID: &u.ID, Action: audit.UserSignedOut, TargetType: "user", TargetID: u.ID.String()}); err != nil {
 		return err
 	}
 	w.WriteHeader(http.StatusNoContent)

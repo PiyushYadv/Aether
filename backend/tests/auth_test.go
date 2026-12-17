@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
+	"net/http"
 	"net/url"
 	"strings"
 	"testing"
@@ -12,34 +13,23 @@ import (
 	"aether/internal/github"
 )
 
-func TestDevLoginCreatesPersonalWorkspace(t *testing.T) {
+func TestDevLogin(t *testing.T) {
 	e := setup(t, nil)
 	c := e.newClient()
 
 	expect(t, c.do("GET", "/api/v1/me", nil), 401)
-	c.login("alice")
+	id := c.login("alice")
 
 	me := c.do("GET", "/api/v1/me", nil)
 	expect(t, me, 200)
 	if me.Body["login"] != "dev:alice" || me.Body["is_dev_account"] != true {
 		t.Fatalf("unexpected /me: %v", me.Body)
 	}
-	ws := c.do("GET", "/api/v1/workspaces", nil)
-	list := ws.Body["workspaces"].([]any)
-	if len(list) != 1 {
-		t.Fatalf("want 1 workspace, got %v", list)
+	// Signing in again is the same account, not a new one.
+	if again := e.newClient().login("alice"); again != id {
+		t.Fatalf("second sign-in created another user: %s vs %s", again, id)
 	}
-	w := list[0].(map[string]any)
-	if w["is_personal"] != true || w["role"] != "owner" || w["slug"] != "alice" {
-		t.Fatalf("unexpected personal workspace: %v", w)
-	}
-
-	// Signing in again must not create a second workspace.
-	c2 := e.newClient()
-	c2.login("alice")
-	if n := len(c2.do("GET", "/api/v1/workspaces", nil).Body["workspaces"].([]any)); n != 1 {
-		t.Fatalf("second sign-in created another workspace: %d", n)
-	}
+	expect(t, c.do("POST", "/api/v1/auth/dev-login", map[string]string{"login": "Bad Name!"}), 422)
 }
 
 func TestSessionCookieIsHardenedAndStoredHashed(t *testing.T) {
@@ -77,14 +67,13 @@ func TestCrossOriginMutationRejected(t *testing.T) {
 	e := setup(t, nil)
 	c := e.newClient()
 	c.login("alice")
-	ws := c.personalWorkspace()
 	body := map[string]any{"name": "x", "repo_full_name": "o/x", "port": 80}
 
-	r := c.do("POST", "/api/v1/workspaces/"+ws+"/projects", body, "Origin", "https://evil.example")
+	r := c.do("POST", "/api/v1/projects", body, "Origin", "https://evil.example")
 	expect(t, r, 403)
-	r = c.do("POST", "/api/v1/workspaces/"+ws+"/projects", body, "Sec-Fetch-Site", "cross-site")
+	r = c.do("POST", "/api/v1/projects", body, "Sec-Fetch-Site", "cross-site")
 	expect(t, r, 403)
-	r = c.do("POST", "/api/v1/workspaces/"+ws+"/projects", body, "Origin", appOrigin)
+	r = c.do("POST", "/api/v1/projects", body, "Origin", appOrigin)
 	expect(t, r, 201)
 }
 
@@ -135,7 +124,7 @@ func TestGitHubOAuthFlow(t *testing.T) {
 	e := setup(t, gh)
 	c := e.newClient()
 
-	r := c.do("GET", "/api/v1/auth/github/login?next=/w/abc", nil)
+	r := c.do("GET", "/api/v1/auth/github/login?next=/projects/abc", nil)
 	expect(t, r, 302)
 	loc, _ := url.Parse(r.Header.Get("Location"))
 	state := loc.Query().Get("state")
@@ -152,13 +141,20 @@ func TestGitHubOAuthFlow(t *testing.T) {
 
 	r = c.do("GET", "/api/v1/auth/github/callback?code=good-code&state="+state, nil)
 	expect(t, r, 302)
-	if got := r.Header.Get("Location"); got != appOrigin+"/w/abc" {
+	if got := r.Header.Get("Location"); got != appOrigin+"/projects/abc" {
 		t.Fatalf("redirect after sign-in = %q", got)
 	}
 	me := c.do("GET", "/api/v1/me", nil)
 	expect(t, me, 200)
 	if me.Body["login"] != "octocat" || me.Body["is_dev_account"] != false {
 		t.Fatalf("unexpected user: %v", me.Body)
+	}
+
+	// The state cookie must not reveal the PKCE verifier: it is encrypted.
+	for _, ck := range c.http.Jar.Cookies(mustURL(e.srv.URL + "/api/v1/auth/github/callback")) {
+		if ck.Name == "aether_oauth" {
+			t.Fatal("state cookie should be cleared after a successful callback")
+		}
 	}
 
 	// The state is single-use: replaying the callback fails.
@@ -200,4 +196,46 @@ func TestGitHubRenameFreesOldLogin(t *testing.T) {
 	if n != 2 {
 		t.Fatalf("want 2 users, got %d", n)
 	}
+}
+
+func TestOAuthStateCookieIsEncryptedAndTamperProof(t *testing.T) {
+	gh := &fakeGitHub{user: github.User{ID: 7, Login: "mallory"}}
+	e := setup(t, gh)
+	c := e.newClient()
+	r := c.do("GET", "/api/v1/auth/github/login", nil)
+	loc, _ := url.Parse(r.Header.Get("Location"))
+	state := loc.Query().Get("state")
+
+	cookie := r.Header.Get("Set-Cookie")
+	for _, attr := range []string{"aether_oauth=", "HttpOnly", "SameSite=Lax", "Path=/api/v1/auth/github"} {
+		if !strings.Contains(cookie, attr) {
+			t.Errorf("state cookie missing %s: %s", attr, cookie)
+		}
+	}
+	value := strings.SplitN(strings.TrimPrefix(cookie, "aether_oauth="), ";", 2)[0]
+	if strings.Contains(value, state) {
+		t.Fatal("state cookie contains the state in plaintext")
+	}
+
+	// Flip one character of the encrypted cookie: AES-GCM authentication must reject it.
+	b := []byte(value)
+	if b[10] == 'A' {
+		b[10] = 'B'
+	} else {
+		b[10] = 'A'
+	}
+	u := mustURL(e.srv.URL + "/api/v1/auth/github/callback")
+	c.http.Jar.SetCookies(u, []*http.Cookie{{Name: "aether_oauth", Value: string(b), Path: "/api/v1/auth/github"}})
+	r = c.do("GET", "/api/v1/auth/github/callback?code=good-code&state="+state, nil)
+	if !strings.Contains(r.Header.Get("Location"), "error=state_mismatch") {
+		t.Fatalf("tampered state cookie accepted: %s", r.Header.Get("Location"))
+	}
+}
+
+func mustURL(s string) *url.URL {
+	u, err := url.Parse(s)
+	if err != nil {
+		panic(err)
+	}
+	return u
 }

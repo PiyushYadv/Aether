@@ -1,15 +1,15 @@
 import { Suspense } from "react";
 
-import { WorkspaceShell } from "@/components/app/shell";
+import { AppShell } from "@/components/app/shell";
 import { Skeleton } from "@/components/ui/skeleton";
 
-// The workspace ID is only known at request time, and the shell and pages read it with
-// useParams. With Cache Components that must sit inside a Suspense boundary, so the
-// static shell prerenders this skeleton and the real UI streams in.
-export default function WorkspaceLayout({ children }: LayoutProps<"/w/[workspaceId]">) {
+// Signed-in pages share the sidebar shell. Pages read the project ID with useParams,
+// which with Cache Components must sit inside a Suspense boundary: the static shell
+// prerenders this skeleton and the real UI streams in.
+export default function AppLayout({ children }: { children: React.ReactNode }) {
   return (
     <Suspense fallback={<ShellSkeleton />}>
-      <WorkspaceShell>{children}</WorkspaceShell>
+      <AppShell>{children}</AppShell>
     </Suspense>
   );
 }

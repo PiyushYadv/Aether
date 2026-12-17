@@ -13,12 +13,19 @@ export const emptyProject: ProjectInput = {
   name: "",
   slug: "",
   repo_full_name: "",
-  default_branch: "main",
+  branch: "main",
   dockerfile_path: "Dockerfile",
   build_context: ".",
   port: 8080,
   health_check_path: "/healthz",
+  replicas: 1,
+  cpu_millicores: 250,
+  memory_mib: 256,
 };
+
+const numeric = ["port", "replicas", "cpu_millicores", "memory_mib"] as const;
+
+
 
 type Props = {
   initial?: ProjectInput;
@@ -30,7 +37,7 @@ type Props = {
   onCancel?: () => void;
 };
 
-/** Create/edit form for a project's repository and build settings. */
+/** Create/edit form for a project's repository, build and runtime settings. */
 export function ProjectForm({ initial = emptyProject, mode, fieldErrors = {}, pending, submitLabel, onSubmit, onCancel }: Props) {
   const [v, setV] = useState<ProjectInput>(initial);
   const [slugTouched, setSlugTouched] = useState(false);
@@ -40,10 +47,23 @@ export function ProjectForm({ initial = emptyProject, mode, fieldErrors = {}, pe
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
-    const out: ProjectInput = { ...v, port: Number(v.port) };
-    if (mode === "edit") {
-      delete out.slug;
-      delete out.repo_full_name;
+    // Built field by field, not by spreading: `initial` may be a full Project (with id,
+    // namespace, …) and the API rejects unknown fields.
+    const out: ProjectInput = {
+      name: v.name,
+      branch: v.branch,
+      dockerfile_path: v.dockerfile_path,
+      build_context: v.build_context,
+      port: v.port,
+      health_check_path: v.health_check_path,
+      replicas: v.replicas,
+      cpu_millicores: v.cpu_millicores,
+      memory_mib: v.memory_mib,
+    };
+    for (const k of numeric) out[k] = Number(v[k]);
+    if (mode === "create") {
+      out.slug = v.slug;
+      out.repo_full_name = v.repo_full_name;
     }
     onSubmit(out);
   };
@@ -63,13 +83,13 @@ export function ProjectForm({ initial = emptyProject, mode, fieldErrors = {}, pe
         {field("name", "Name", "Shown in the dashboard.",
           <Input id="name" value={v.name} onChange={(e) => onName(e.target.value)} placeholder="Payments API" maxLength={64} aria-invalid={!!fieldErrors.name} required />)}
         {mode === "create" &&
-          field("slug", "Slug", "Used in Kubernetes namespaces. Cannot change later.",
+          field("slug", "Slug", "Part of the Kubernetes namespace and image name. Cannot change later.",
             <Input id="slug" value={v.slug} onChange={(e) => { setSlugTouched(true); set("slug", e.target.value); }} placeholder="payments-api" className="font-mono" aria-invalid={!!fieldErrors.slug} />)}
         {mode === "create" &&
           field("repo_full_name", "Repository", "owner/name on GitHub. Must contain a Dockerfile.",
             <Input id="repo_full_name" value={v.repo_full_name} onChange={(e) => set("repo_full_name", e.target.value)} placeholder="octo-org/payments-api" className="font-mono" aria-invalid={!!fieldErrors.repo_full_name} required />)}
-        {field("default_branch", "Default branch", "Each environment can track its own branch later.",
-          <Input id="default_branch" value={v.default_branch} onChange={(e) => set("default_branch", e.target.value)} className="font-mono" aria-invalid={!!fieldErrors.default_branch} />)}
+        {field("branch", "Branch", "Pushes to this branch are built and deployed.",
+          <Input id="branch" value={v.branch} onChange={(e) => set("branch", e.target.value)} className="font-mono" aria-invalid={!!fieldErrors.branch} />)}
       </fieldset>
 
       <fieldset className="grid gap-5 sm:grid-cols-2">
@@ -82,6 +102,16 @@ export function ProjectForm({ initial = emptyProject, mode, fieldErrors = {}, pe
           <Input id="port" type="number" min={1} max={65535} value={v.port} onChange={(e) => set("port", Number(e.target.value))} aria-invalid={!!fieldErrors.port} />)}
         {field("health_check_path", "Health check path", "Used for readiness and liveness probes.",
           <Input id="health_check_path" value={v.health_check_path} onChange={(e) => set("health_check_path", e.target.value)} className="font-mono" aria-invalid={!!fieldErrors.health_check_path} />)}
+      </fieldset>
+
+      <fieldset className="grid gap-5 sm:grid-cols-3">
+        <legend className="mb-4 text-sm font-medium">Kubernetes resources</legend>
+        {field("replicas", "Replicas", "1–5 pods. More than one keeps the app up during a pod restart.",
+          <Input id="replicas" type="number" min={1} max={5} value={v.replicas} onChange={(e) => set("replicas", Number(e.target.value))} aria-invalid={!!fieldErrors.replicas} />)}
+        {field("cpu_millicores", "CPU (millicores)", "1000 = one CPU core. Requested and limited per pod.",
+          <Input id="cpu_millicores" type="number" min={50} max={2000} step={50} value={v.cpu_millicores} onChange={(e) => set("cpu_millicores", Number(e.target.value))} aria-invalid={!!fieldErrors.cpu_millicores} />)}
+        {field("memory_mib", "Memory (MiB)", "Per pod. A pod using more is restarted (OOMKilled).",
+          <Input id="memory_mib" type="number" min={64} max={4096} step={64} value={v.memory_mib} onChange={(e) => set("memory_mib", Number(e.target.value))} aria-invalid={!!fieldErrors.memory_mib} />)}
       </fieldset>
 
       <div className="flex justify-end gap-2 border-t pt-6">

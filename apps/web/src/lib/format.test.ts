@@ -9,7 +9,7 @@ describe("slugify", () => {
     ["Acme Corp", "acme-corp"],
     ["dev:alice", "dev-alice"],
     ["  --Hello__World--  ", "hello-world"],
-    ["a-very-long-name-that-goes-on-and-on-and-on-forever", "a-very-long-name-that-goes-on-and-on-and"],
+    ["a-very-long-name-that-goes-on-and-on-and-on-forever", "a-very-long-name-that-goes-on"],
   ])("%s → %s", (input, want) => expect(slugify(input)).toBe(want));
 });
 

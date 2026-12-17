@@ -12,52 +12,64 @@ import (
 )
 
 const createProject = `-- name: CreateProject :one
-INSERT INTO projects (workspace_id, slug, name, repo_full_name, default_branch, dockerfile_path,
-                      build_context, port, health_check_path, created_by)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-RETURNING id, workspace_id, slug, name, repo_full_name, repo_github_id, default_branch, dockerfile_path, build_context, port, health_check_path, created_by, created_at, updated_at
+
+INSERT INTO projects (id, owner_id, slug, name, repo_full_name, branch, dockerfile_path, build_context,
+                      port, health_check_path, replicas, cpu_millicores, memory_mib, namespace)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+RETURNING id, owner_id, slug, name, repo_full_name, branch, dockerfile_path, build_context, port, health_check_path, replicas, cpu_millicores, memory_mib, namespace, created_at, updated_at
 `
 
 type CreateProjectParams struct {
-	WorkspaceID     uuid.UUID
+	ID              uuid.UUID
+	OwnerID         uuid.UUID
 	Slug            string
 	Name            string
 	RepoFullName    string
-	DefaultBranch   string
+	Branch          string
 	DockerfilePath  string
 	BuildContext    string
 	Port            int32
 	HealthCheckPath string
-	CreatedBy       *uuid.UUID
+	Replicas        int32
+	CpuMillicores   int32
+	MemoryMib       int32
+	Namespace       string
 }
 
+// Every query takes owner_id: a user can only ever read or change their own projects.
 func (q *Queries) CreateProject(ctx context.Context, arg CreateProjectParams) (Project, error) {
 	row := q.db.QueryRow(ctx, createProject,
-		arg.WorkspaceID,
+		arg.ID,
+		arg.OwnerID,
 		arg.Slug,
 		arg.Name,
 		arg.RepoFullName,
-		arg.DefaultBranch,
+		arg.Branch,
 		arg.DockerfilePath,
 		arg.BuildContext,
 		arg.Port,
 		arg.HealthCheckPath,
-		arg.CreatedBy,
+		arg.Replicas,
+		arg.CpuMillicores,
+		arg.MemoryMib,
+		arg.Namespace,
 	)
 	var i Project
 	err := row.Scan(
 		&i.ID,
-		&i.WorkspaceID,
+		&i.OwnerID,
 		&i.Slug,
 		&i.Name,
 		&i.RepoFullName,
-		&i.RepoGithubID,
-		&i.DefaultBranch,
+		&i.Branch,
 		&i.DockerfilePath,
 		&i.BuildContext,
 		&i.Port,
 		&i.HealthCheckPath,
-		&i.CreatedBy,
+		&i.Replicas,
+		&i.CpuMillicores,
+		&i.MemoryMib,
+		&i.Namespace,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 	)
@@ -65,16 +77,16 @@ func (q *Queries) CreateProject(ctx context.Context, arg CreateProjectParams) (P
 }
 
 const deleteProject = `-- name: DeleteProject :execrows
-DELETE FROM projects WHERE id = $1 AND workspace_id = $2
+DELETE FROM projects WHERE id = $1 AND owner_id = $2
 `
 
 type DeleteProjectParams struct {
-	ID          uuid.UUID
-	WorkspaceID uuid.UUID
+	ID      uuid.UUID
+	OwnerID uuid.UUID
 }
 
 func (q *Queries) DeleteProject(ctx context.Context, arg DeleteProjectParams) (int64, error) {
-	result, err := q.db.Exec(ctx, deleteProject, arg.ID, arg.WorkspaceID)
+	result, err := q.db.Exec(ctx, deleteProject, arg.ID, arg.OwnerID)
 	if err != nil {
 		return 0, err
 	}
@@ -82,30 +94,32 @@ func (q *Queries) DeleteProject(ctx context.Context, arg DeleteProjectParams) (i
 }
 
 const getProject = `-- name: GetProject :one
-SELECT id, workspace_id, slug, name, repo_full_name, repo_github_id, default_branch, dockerfile_path, build_context, port, health_check_path, created_by, created_at, updated_at FROM projects WHERE id = $1 AND workspace_id = $2
+SELECT id, owner_id, slug, name, repo_full_name, branch, dockerfile_path, build_context, port, health_check_path, replicas, cpu_millicores, memory_mib, namespace, created_at, updated_at FROM projects WHERE id = $1 AND owner_id = $2
 `
 
 type GetProjectParams struct {
-	ID          uuid.UUID
-	WorkspaceID uuid.UUID
+	ID      uuid.UUID
+	OwnerID uuid.UUID
 }
 
 func (q *Queries) GetProject(ctx context.Context, arg GetProjectParams) (Project, error) {
-	row := q.db.QueryRow(ctx, getProject, arg.ID, arg.WorkspaceID)
+	row := q.db.QueryRow(ctx, getProject, arg.ID, arg.OwnerID)
 	var i Project
 	err := row.Scan(
 		&i.ID,
-		&i.WorkspaceID,
+		&i.OwnerID,
 		&i.Slug,
 		&i.Name,
 		&i.RepoFullName,
-		&i.RepoGithubID,
-		&i.DefaultBranch,
+		&i.Branch,
 		&i.DockerfilePath,
 		&i.BuildContext,
 		&i.Port,
 		&i.HealthCheckPath,
-		&i.CreatedBy,
+		&i.Replicas,
+		&i.CpuMillicores,
+		&i.MemoryMib,
+		&i.Namespace,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 	)
@@ -113,11 +127,11 @@ func (q *Queries) GetProject(ctx context.Context, arg GetProjectParams) (Project
 }
 
 const listProjects = `-- name: ListProjects :many
-SELECT id, workspace_id, slug, name, repo_full_name, repo_github_id, default_branch, dockerfile_path, build_context, port, health_check_path, created_by, created_at, updated_at FROM projects WHERE workspace_id = $1 ORDER BY created_at DESC
+SELECT id, owner_id, slug, name, repo_full_name, branch, dockerfile_path, build_context, port, health_check_path, replicas, cpu_millicores, memory_mib, namespace, created_at, updated_at FROM projects WHERE owner_id = $1 ORDER BY created_at DESC
 `
 
-func (q *Queries) ListProjects(ctx context.Context, workspaceID uuid.UUID) ([]Project, error) {
-	rows, err := q.db.Query(ctx, listProjects, workspaceID)
+func (q *Queries) ListProjects(ctx context.Context, ownerID uuid.UUID) ([]Project, error) {
+	rows, err := q.db.Query(ctx, listProjects, ownerID)
 	if err != nil {
 		return nil, err
 	}
@@ -127,17 +141,19 @@ func (q *Queries) ListProjects(ctx context.Context, workspaceID uuid.UUID) ([]Pr
 		var i Project
 		if err := rows.Scan(
 			&i.ID,
-			&i.WorkspaceID,
+			&i.OwnerID,
 			&i.Slug,
 			&i.Name,
 			&i.RepoFullName,
-			&i.RepoGithubID,
-			&i.DefaultBranch,
+			&i.Branch,
 			&i.DockerfilePath,
 			&i.BuildContext,
 			&i.Port,
 			&i.HealthCheckPath,
-			&i.CreatedBy,
+			&i.Replicas,
+			&i.CpuMillicores,
+			&i.MemoryMib,
+			&i.Namespace,
 			&i.CreatedAt,
 			&i.UpdatedAt,
 		); err != nil {
@@ -152,16 +168,16 @@ func (q *Queries) ListProjects(ctx context.Context, workspaceID uuid.UUID) ([]Pr
 }
 
 const projectSlugExists = `-- name: ProjectSlugExists :one
-SELECT EXISTS (SELECT 1 FROM projects WHERE workspace_id = $1 AND slug = $2)
+SELECT EXISTS (SELECT 1 FROM projects WHERE owner_id = $1 AND slug = $2)
 `
 
 type ProjectSlugExistsParams struct {
-	WorkspaceID uuid.UUID
-	Slug        string
+	OwnerID uuid.UUID
+	Slug    string
 }
 
 func (q *Queries) ProjectSlugExists(ctx context.Context, arg ProjectSlugExistsParams) (bool, error) {
-	row := q.db.QueryRow(ctx, projectSlugExists, arg.WorkspaceID, arg.Slug)
+	row := q.db.QueryRow(ctx, projectSlugExists, arg.OwnerID, arg.Slug)
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err
@@ -169,48 +185,56 @@ func (q *Queries) ProjectSlugExists(ctx context.Context, arg ProjectSlugExistsPa
 
 const updateProject = `-- name: UpdateProject :one
 UPDATE projects
-SET name = $3, default_branch = $4, dockerfile_path = $5, build_context = $6,
-    port = $7, health_check_path = $8, updated_at = now()
-WHERE id = $1 AND workspace_id = $2
-RETURNING id, workspace_id, slug, name, repo_full_name, repo_github_id, default_branch, dockerfile_path, build_context, port, health_check_path, created_by, created_at, updated_at
+SET name = $3, branch = $4, dockerfile_path = $5, build_context = $6, port = $7,
+    health_check_path = $8, replicas = $9, cpu_millicores = $10, memory_mib = $11, updated_at = now()
+WHERE id = $1 AND owner_id = $2
+RETURNING id, owner_id, slug, name, repo_full_name, branch, dockerfile_path, build_context, port, health_check_path, replicas, cpu_millicores, memory_mib, namespace, created_at, updated_at
 `
 
 type UpdateProjectParams struct {
 	ID              uuid.UUID
-	WorkspaceID     uuid.UUID
+	OwnerID         uuid.UUID
 	Name            string
-	DefaultBranch   string
+	Branch          string
 	DockerfilePath  string
 	BuildContext    string
 	Port            int32
 	HealthCheckPath string
+	Replicas        int32
+	CpuMillicores   int32
+	MemoryMib       int32
 }
 
 func (q *Queries) UpdateProject(ctx context.Context, arg UpdateProjectParams) (Project, error) {
 	row := q.db.QueryRow(ctx, updateProject,
 		arg.ID,
-		arg.WorkspaceID,
+		arg.OwnerID,
 		arg.Name,
-		arg.DefaultBranch,
+		arg.Branch,
 		arg.DockerfilePath,
 		arg.BuildContext,
 		arg.Port,
 		arg.HealthCheckPath,
+		arg.Replicas,
+		arg.CpuMillicores,
+		arg.MemoryMib,
 	)
 	var i Project
 	err := row.Scan(
 		&i.ID,
-		&i.WorkspaceID,
+		&i.OwnerID,
 		&i.Slug,
 		&i.Name,
 		&i.RepoFullName,
-		&i.RepoGithubID,
-		&i.DefaultBranch,
+		&i.Branch,
 		&i.DockerfilePath,
 		&i.BuildContext,
 		&i.Port,
 		&i.HealthCheckPath,
-		&i.CreatedBy,
+		&i.Replicas,
+		&i.CpuMillicores,
+		&i.MemoryMib,
+		&i.Namespace,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 	)

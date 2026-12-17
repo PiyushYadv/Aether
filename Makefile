@@ -8,8 +8,8 @@ help: ## Show targets
 env: ## Create .env from .env.example with a fresh encryption key
 	@test -f .env && echo ".env already exists" || (sed "s|^AETHER_ENCRYPTION_KEY=.*|AETHER_ENCRYPTION_KEY=$$(openssl rand -base64 32)|" .env.example > .env && echo "wrote .env")
 
-up: ## Start postgres + redis
-	docker compose up -d --wait postgres redis
+up: ## Start postgres
+	docker compose up -d --wait postgres
 
 up-all: ## Build and start the full stack in containers
 	docker compose --profile app up -d --build --wait
@@ -29,9 +29,6 @@ sqlc: ## Regenerate Go code from SQL
 api: ## Run the API on the host
 	cd backend && set -a && source ../.env && set +a && go run ./cmd/api
 
-worker: ## Run the background worker on the host
-	cd backend && set -a && source ../.env && set +a && go run ./cmd/worker
-
 web: ## Run the Next.js dev server
 	cd apps/web && pnpm dev
 
@@ -47,4 +44,4 @@ lint: ## Static checks
 	cd backend && go vet ./...
 	cd apps/web && pnpm lint && pnpm typecheck
 
-.PHONY: help env up up-all down reset migrate sqlc api worker web test test-backend test-web lint
+.PHONY: help env up up-all down reset migrate sqlc api web test test-backend test-web lint
