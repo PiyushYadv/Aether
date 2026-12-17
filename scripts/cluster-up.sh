@@ -7,10 +7,13 @@ cd "$(dirname "$0")/.."
 : "${GITOPS_REPO:?Set GITOPS_REPO=owner/name in .env}"
 
 ARGOCD_CHART_VERSION=10.20.12   # Argo CD v3.6.6
-CTX=kind-aether
+# Another cluster (e.g. EKS from S6): KUBE_CONTEXT=aether-eks ./scripts/cluster-up.sh
+CTX=${KUBE_CONTEXT:-kind-aether}
 REPO_URL="https://github.com/${GITOPS_REPO}.git"
 
-if ! kind get clusters 2>/dev/null | grep -qx aether; then
+if [ "$CTX" != kind-aether ]; then
+  kubectl --context "$CTX" get --raw /readyz >/dev/null || { echo "Can't reach cluster context $CTX" >&2; exit 1; }
+elif ! kind get clusters 2>/dev/null | grep -qx aether; then
   kind create cluster --config infrastructure/kubernetes/kind.yaml --wait 120s
 fi
 
@@ -42,5 +45,6 @@ kubectl --context "$CTX" -n aether-system get secret aether-reader-token -o json
 
 echo
 echo "Cluster ready. Aether's read-only credentials are in .aether/k8s/ (git-ignored)."
+[ "$CTX" != kind-aether ] && echo "Set K8S_API_URL=$(kubectl config view --minify --context "$CTX" -o jsonpath='{.clusters[0].cluster.server}') in .env."
 echo "Restart the API so it picks them up:  docker compose --profile app up -d --force-recreate api"
 echo "Argo CD UI:  make argocd-ui"

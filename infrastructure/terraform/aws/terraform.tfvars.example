@@ -1,0 +1,6 @@
+# Copy to terraform.tfvars (git-ignored) and fill in.
+api_allowed_cidrs = ["203.0.113.7/32"] # your public IP: curl -s https://checkip.amazonaws.com
+budget_email      = "you@example.com"
+# budget_usd   = 30
+# node_count   = 2
+# region       = "us-east-1"

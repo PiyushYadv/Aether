@@ -45,10 +45,22 @@ Basic, explainable controls. Each one lists the test that proves it.
 | Grafana open to anyone | Only reachable through `kubectl port-forward`; anonymous access off; random admin password created once in a cluster Secret, never in Git or `.env`; usage reporting and update checks off | live (anonymous API call → 401) |
 | A bad version taking the app down | Rolling update with `maxUnavailable: 0` and readiness probes: old pods keep serving until new ones are ready | live check (failed rollouts left the previous pods untouched) |
 
+## Cloud (S6, Terraform written, not applied)
+
+| Risk | Control | Checked by |
+|---|---|---|
+| Paid resources created by accident | Nothing in Aether, CI or the Makefile runs `plan` or `apply`; `make tf-check` and CI use a mocked provider with no credentials | `terraform test`; CI job `terraform` has no AWS secrets |
+| Kubernetes API open to the internet | `api_allowed_cidrs` is required and `0.0.0.0/0` is rejected | `terraform test` (`api_never_open_to_everyone`) |
+| Nodes reachable from the internet | Nodes in private subnets, outbound only through the NAT gateway | `main.tf` review |
+| Secrets readable from etcd or disks | KMS envelope encryption of Kubernetes Secrets; encrypted node disks | `main.tf` review |
+| Who changed what in the cluster | EKS audit log to CloudWatch (7 days) | `main.tf` review |
+| A forgotten cluster running up a bill | AWS budget emails at 50 % / 100 % (actual) and 100 % (forecast); teardown steps in [CLOUD.md](CLOUD.md) | `terraform test` (budget) |
+| Credentials or state in Git | `*.tfvars`, `*.tfstate*`, `*.tfplan` and `.terraform/` are git-ignored; Terraform runs in Docker with only the `AWS_*` variables and `~/.aws` (read-only) passed in | `.gitignore`, `scripts/terraform.sh` |
+
 ## Rules for later steps (from the plan)
 
 - No secret values in the GitOps repository: it holds image names, ports and sizes only.
-- Nothing is created on a paid cloud service without explicit approval (S6).
+- Nothing is created on a paid cloud service without explicit approval.
 
 ## Known limits (accepted for this project)
 

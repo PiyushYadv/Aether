@@ -11,8 +11,20 @@ Plan: [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md). The larger original desi
 | S3. CD with GitOps (Kind, Argo CD, Helm chart, rollout watching) | ✅ 2026-12-17, verified live |
 | S4. Operate (pod status, logs, rollback) | ✅ 2026-12-17, verified live |
 | S5. Monitor (Prometheus, Grafana) | ✅ 2026-12-17, verified live |
-| S6. Cloud with Terraform (optional, approval required) | 🔜 next |
-| S7. Polish | 🔜 |
+| S6. Cloud with Terraform (optional, approval required) | ✅ 2026-12-17, written and checked offline; **not applied** (owner's decision: no paid resources) |
+| S7. Polish | 🔜 next |
+
+## S6. Cloud with Terraform ✅ (not applied)
+
+| Item | Status | Verified by |
+|---|---|---|
+| Terraform for AWS: VPC (2 zones, private nodes, one NAT gateway), EKS 1.37, 2 × t3.medium managed nodes with encrypted gp3 disks, KMS for Secrets, audit log (7 days), AWS budget alerts | ✅ written | `terraform validate`; `tflint` with AWS rules (shown to catch a planted problem); `terraform test` plans everything against a mocked AWS provider: 3 runs pass |
+| Safety rules in the variables: API reachable only from given CIDRs (`0.0.0.0/0` refused), budget email required, 1–3 nodes | ✅ | `terraform test` |
+| Module defaults checked by reading the module source: `disk_size` is ignored with the module's launch template (disk set explicitly); log types and retention cut to save CloudWatch cost | ✅ | review of `terraform-aws-modules/eks` 21.30.2 |
+| Cost estimate from AWS price pages: about $0.24/hour, ~$175/month in us-east-1 | ✅ | [CLOUD.md](CLOUD.md) with sources |
+| `cluster-up.sh` and `monitoring-up.sh` take `KUBE_CONTEXT`, so the same scripts set up EKS | ✅ | re-run on Kind; refuse an unreachable context |
+| `make tf-check` and a CI job `terraform` (no AWS credentials) | ✅ | ran locally |
+| `terraform plan` / `apply` against AWS | ❌ not run | needs AWS credentials and the owner's go-ahead; nothing exists in AWS |
 
 ## S5. Monitor ✅
 

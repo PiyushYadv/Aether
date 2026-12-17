@@ -1,6 +1,6 @@
 # Architecture
 
-What exists today (steps S1–S5) is marked ✅; parts from later steps are marked with their step.
+What exists today (steps S1–S6) is marked ✅; parts from later steps are marked with their step.
 
 ## Components
 
@@ -44,7 +44,9 @@ infrastructure/helm/app/                      the generic chart, copied to the G
 infrastructure/monitoring/values.yaml         kube-prometheus-stack Helm values (small: no Alertmanager, no default rules)
 infrastructure/monitoring/dashboard.yaml      Grafana dashboard "Aether apps" (ConfigMap loaded by Grafana's sidecar)
 infrastructure/monitoring/aether-metrics-reader.yaml  lets Aether GET one Service's proxy: Prometheus
+infrastructure/terraform/aws/                 optional EKS setup (VPC, EKS, nodes, budget); not applied, see CLOUD.md
 scripts/cluster-up.sh, gitops-init.sh, monitoring-up.sh  create everything above (free, local)
+scripts/terraform.sh                          Terraform and tflint from pinned Docker images
 ```
 
 ## Code layout (backend)

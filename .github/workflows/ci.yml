@@ -90,6 +90,13 @@ jobs:
           helm lint infrastructure/helm/app --set image.repository=ghcr.io/x/y,image.tag=abc
           helm template t infrastructure/helm/app --namespace aether-t --set image.repository=ghcr.io/x/y,image.tag=abc
 
+  terraform:
+    # Checks the optional AWS setup with no AWS credentials: nothing is planned against AWS.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: make tf-check
+
   images:
     runs-on: ubuntu-24.04
     needs: [backend, web, example, chart]

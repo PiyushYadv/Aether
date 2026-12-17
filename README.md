@@ -9,7 +9,8 @@ logs and metrics, and rolls back with one click.
 > Aether commits the image tag to a GitOps repo → Argo CD rolls it out to a local Kind cluster →
 > Aether reports healthy or failed with the reason. The dashboard shows pods and their live logs,
 > and rolls back to any earlier healthy version. Prometheus measures CPU, memory and restarts; the
-> dashboard charts them and Grafana has a dashboard too. Checked live end to end. Exactly what is done, and how each part was
+> dashboard charts them and Grafana has a dashboard too. Checked live end to end. Terraform for
+> an optional AWS EKS setup is written and checked offline, not applied ([cost](docs/CLOUD.md)). Exactly what is done, and how each part was
 > verified: [docs/IMPLEMENTATION_PROGRESS.md](docs/IMPLEMENTATION_PROGRESS.md).
 >
 > This is the simplified version of a larger design, which is saved in
@@ -148,6 +149,7 @@ docs/                  plan, architecture, security, API, database, interview gu
 | [Database design](docs/DATABASE_DESIGN.md) | Tables, constraints, indexes |
 | [API reference](docs/API_REFERENCE.md) | Conventions and endpoints |
 | [Security](docs/SECURITY.md) | Threats, controls and the tests proving them |
+| [Cloud (optional)](docs/CLOUD.md) | Terraform for AWS EKS, cost estimate, apply and tear down |
 | [Trade-offs](docs/TRADE_OFFS.md) | What was chosen and when the alternative wins |
 | [Interview guide](docs/INTERVIEW_GUIDE.md) | How to explain each part, and likely questions |
 | [Progress](docs/IMPLEMENTATION_PROGRESS.md) | What is done and how it was verified |

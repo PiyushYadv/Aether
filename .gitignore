@@ -11,3 +11,7 @@ backend/bin/
 .terraform/
 *.tfstate*
 .aether/
+*.tfvars
+!*.tfvars.example
+*.tfplan
+.tflint.d/

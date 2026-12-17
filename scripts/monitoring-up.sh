@@ -6,9 +6,9 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 KPS_CHART_VERSION=96.5.0   # kube-prometheus-stack (Prometheus operator v0.95.2)
-CTX=kind-aether
+CTX=${KUBE_CONTEXT:-kind-aether} # or another cluster, e.g. KUBE_CONTEXT=aether-eks
 
-kind get clusters 2>/dev/null | grep -qx aether || { echo "No Kind cluster: run make cluster-up first" >&2; exit 1; }
+kubectl --context "$CTX" get --raw /readyz >/dev/null 2>&1 || { echo "Can't reach cluster context $CTX: run make cluster-up first" >&2; exit 1; }
 
 kubectl --context "$CTX" create namespace monitoring --dry-run=client -o yaml | kubectl --context "$CTX" apply -f -
 

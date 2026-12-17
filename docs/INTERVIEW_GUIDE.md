@@ -11,7 +11,7 @@ tag into a GitOps repository, and Argo CD deploys it to Kubernetes. Aether watch
 keeps deployment history, shows logs and Prometheus metrics, and rolls back by writing an older tag
 to Git. The backend is Go with PostgreSQL, the dashboard is Next.js."
 
-Be honest about status: today sign-in, projects, CI, CD to a local cluster, logs, rollback and metrics are done (S1–S5); say which later steps are finished at the time of the interview.
+Be honest about status: today sign-in, projects, CI, CD to a local cluster, logs, rollback and metrics are done (S1–S5), and EKS Terraform is written and tested offline but not applied (S6); say which later steps are finished at the time of the interview.
 
 ## S1: the foundation
 
@@ -254,3 +254,35 @@ it needs ~255 MiB at start, so the limit went to 512 MiB: measure, then size.
 | How would you alert? | Alertmanager plus rules like "restarts in 10 m > 3" or "memory > 90 % of limit". Turned off here to keep the cluster small. |
 | Why not store metrics in Postgres? | Prometheus is built for time series (compression, retention, PromQL). Aether only reads. |
 | What does Prometheus cost? | Measured: ~400 MiB here, with 2-day retention. |
+
+## S6: Cloud with Terraform
+
+### What to explain
+
+**Infrastructure as code.** The AWS setup is text in Git: reviewable, repeatable, and
+destroyable with one command. Terraform compares the code with its **state** (what it created
+last time) and with AWS, then shows a **plan**: what it will create, change or delete. `apply`
+does it. `destroy` removes everything in the state.
+
+**What gets created and why** (see [CLOUD.md](CLOUD.md)): a VPC with private subnets for the
+nodes, one NAT gateway so they can pull images, the EKS control plane, two small nodes, a KMS key
+for Secrets, an audit log, and a budget alert.
+
+**How it was tested without spending money.** `validate` (syntax and types), `tflint` (AWS rules
+such as valid instance types), and `terraform test` with a mocked AWS provider, which builds the
+whole plan with fake API answers. It proves the wiring and the safety rules, not that AWS
+accepts it: only a real plan/apply proves that.
+
+**Cost is part of the design.** ~$0.24/hour: control plane $0.10, two nodes $0.08, NAT gateway
+$0.045. One NAT gateway instead of two, only the audit log, and no load balancers keep it down.
+
+### Likely questions
+
+| Question | Points to make |
+|---|---|
+| Why modules? | The community VPC/EKS modules encode hundreds of lines of best practice. Pinned versions; I read their defaults (found that `disk_size` is silently ignored). |
+| Where is the state? | Locally (one owner). For a team: S3 with a lock file, so two people can't apply at once. |
+| Why private nodes? | Nothing on the internet can reach them; they only go out through the NAT gateway. |
+| How does Aether talk to EKS? | Same as Kind: read-only ServiceAccount token, API URL from the Terraform output. Argo CD and the GitOps repo are unchanged. |
+| Why not EKS Auto Mode or Fargate? | Managed node groups are the most common setup and easiest to explain; Fargate can't run every add-on and costs more per pod. |
+| How do you avoid a surprise bill? | Budget alerts, a documented destroy, and nothing applies automatically. A budget only emails; it doesn't stop anything. |
