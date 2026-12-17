@@ -1,6 +1,7 @@
 package tests
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -23,11 +24,18 @@ type fakeActions struct {
 	missing  map[string]bool             // repos whose aether.yml does not exist
 	tokens   []string                    // bearer tokens seen, to check which token was used
 	calls    int
+
+	// Contents API (the GitOps repository).
+	files       map[string]string // "repo/path" → content
+	fileSHAs    map[string]string // "repo/path" → blob SHA
+	commits     []string          // commit messages, oldest first
+	writeStatus int               // if set, PUT and DELETE answer with this status
 }
 
 func newFakeActions(t *testing.T) *fakeActions {
 	f := &fakeActions{runs: map[string][]map[string]any{}, attempts: map[string]map[string]any{},
-		jobs: map[string][]map[string]any{}, missing: map[string]bool{}}
+		jobs: map[string][]map[string]any{}, missing: map[string]bool{},
+		files: map[string]string{}, fileSHAs: map[string]string{}}
 	f.ts = httptest.NewServer(http.HandlerFunc(f.serve))
 	t.Cleanup(f.ts.Close)
 	return f
@@ -51,6 +59,10 @@ func (f *fakeActions) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	repo := parts[0] + "/" + parts[1]
+	if parts[2] == "contents" {
+		f.serveContents(w, r, repo+"/"+strings.Join(parts[3:], "/"))
+		return
+	}
 	switch {
 	case len(parts) == 6 && parts[3] == "workflows" && parts[5] == "runs":
 		if f.missing[repo] || parts[4] != "aether.yml" {
@@ -193,4 +205,60 @@ func (f *fakeActions) callCount() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.calls
+}
+
+// serveContents fakes GET/PUT/DELETE /repos/{repo}/contents/{path}, including GitHub's
+// check that an update names the file's current SHA.
+func (f *fakeActions) serveContents(w http.ResponseWriter, r *http.Request, key string) {
+	content, exists := f.files[key]
+	switch r.Method {
+	case http.MethodGet:
+		if !exists {
+			writeGH(w, 404, map[string]any{"message": "Not Found"})
+			return
+		}
+		writeGH(w, 200, map[string]any{"type": "file", "encoding": "base64", "sha": f.fileSHAs[key],
+			"content": base64.StdEncoding.EncodeToString([]byte(content))})
+	case http.MethodPut, http.MethodDelete:
+		if f.writeStatus != 0 {
+			writeGH(w, f.writeStatus, map[string]any{"message": "Resource not accessible by integration"})
+			return
+		}
+		var body struct{ Message, Content, SHA, Branch string }
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		if exists && body.SHA != f.fileSHAs[key] || !exists && body.SHA != "" {
+			writeGH(w, 409, map[string]any{"message": "sha does not match"})
+			return
+		}
+		commit := fmt.Sprintf("%040x", len(f.commits)+1000)
+		f.commits = append(f.commits, body.Message)
+		if r.Method == http.MethodDelete {
+			delete(f.files, key)
+			delete(f.fileSHAs, key)
+		} else {
+			data, _ := base64.StdEncoding.DecodeString(body.Content)
+			f.files[key] = string(data)
+			f.fileSHAs[key] = fmt.Sprintf("blob%d", len(f.commits))
+		}
+		writeGH(w, 200, map[string]any{"commit": map[string]any{"sha": commit}})
+	}
+}
+
+func (f *fakeActions) file(key string) (string, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	c, ok := f.files[key]
+	return c, ok
+}
+
+func (f *fakeActions) setWriteStatus(status int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.writeStatus = status
+}
+
+func (f *fakeActions) commitCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.commits)
 }

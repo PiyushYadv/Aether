@@ -12,23 +12,25 @@ import (
 )
 
 type Deployment struct {
-	ID             uuid.UUID
-	ProjectID      uuid.UUID
-	Kind           string
-	Status         string
-	CommitSha      string
-	CommitMessage  string
-	CommitAuthor   string
-	Image          string
-	WorkflowRunID  *int64
-	RunAttempt     int32
-	WorkflowRunUrl *string
-	Error          *string
-	StartedAt      *time.Time
-	BuiltAt        *time.Time
-	FinishedAt     *time.Time
-	CreatedAt      time.Time
-	UpdatedAt      time.Time
+	ID              uuid.UUID
+	ProjectID       uuid.UUID
+	Kind            string
+	Status          string
+	CommitSha       string
+	CommitMessage   string
+	CommitAuthor    string
+	Image           string
+	WorkflowRunID   *int64
+	RunAttempt      int32
+	WorkflowRunUrl  *string
+	Error           *string
+	StartedAt       *time.Time
+	BuiltAt         *time.Time
+	FinishedAt      *time.Time
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
+	GitopsCommitSha *string
+	DeployStartedAt *time.Time
 }
 
 type GithubToken struct {

@@ -28,15 +28,30 @@ type TokenSource interface {
 // (the "Check now" button). Every step is safe to repeat, so a crash, a restart or two
 // API replicas polling at once cannot create duplicates or move a deployment twice.
 type Syncer struct {
-	store  *database.Store
-	tokens TokenSource
-	gh     github.Actions
-	log    *slog.Logger
+	store    *database.Store
+	tokens   TokenSource
+	gh       github.Actions
+	contents github.Contents
+	gitops   GitOps
+	deploys  bool
+	log      *slog.Logger
 }
 
-func NewSyncer(store *database.Store, tokens TokenSource, gh github.Actions, log *slog.Logger) *Syncer {
-	return &Syncer{store: store, tokens: tokens, gh: gh, log: log}
+// NewSyncer returns a Syncer that records builds. Call EnableDeploys to also deploy them.
+func NewSyncer(store *database.Store, tokens TokenSource, gh github.API, log *slog.Logger) *Syncer {
+	return &Syncer{store: store, tokens: tokens, gh: gh, contents: gh, log: log}
 }
+
+// SetGitOps records the GitOps repository (also used to clean up deleted projects).
+// deploy says whether built images should be rolled out: only when Aether can also
+// watch the cluster, so every deployment it starts ends as healthy or failed.
+func (s *Syncer) SetGitOps(g GitOps, deploy bool) {
+	s.gitops = g
+	s.deploys = deploy && g.Repo != ""
+}
+
+// DeploysEnabled reports whether built images are deployed.
+func (s *Syncer) DeploysEnabled() bool { return s.deploys }
 
 // SyncAll polls every project whose owner signed in with GitHub.
 func (s *Syncer) SyncAll(ctx context.Context) {
@@ -130,7 +145,7 @@ func (s *Syncer) sync(ctx context.Context, p db.Project) error {
 			return err
 		}
 	}
-	return nil
+	return s.deployLatest(ctx, p, token)
 }
 
 // record inserts a run as a deployment the first time it is seen, and moves the
@@ -169,19 +184,24 @@ func (s *Syncer) record(ctx context.Context, p db.Project, token string, run git
 	return s.transition(ctx, d, StatusFailed, db.TransitionDeploymentParams{Error: &reason, FinishedAt: &finished, StartedAt: run.RunStartedAt})
 }
 
-// transition moves a deployment from its current status, checking the rules in
-// state.go first and then doing a compare-and-set in the database.
+// transition moves a deployment from its current status; see transitionDeployment.
 func (s *Syncer) transition(ctx context.Context, d db.Deployment, to Status, fields db.TransitionDeploymentParams) error {
+	return transitionDeployment(ctx, s.store, s.log, d, to, fields)
+}
+
+// transitionDeployment checks the rules in state.go first and then does a
+// compare-and-set in the database, so a move happens at most once.
+func transitionDeployment(ctx context.Context, store *database.Store, log *slog.Logger, d db.Deployment, to Status, fields db.TransitionDeploymentParams) error {
 	if err := CanTransition(Status(d.Status), to); err != nil {
 		return err
 	}
 	fields.ID, fields.FromStatus, fields.ToStatus = d.ID, d.Status, string(to)
-	n, err := s.store.Q.TransitionDeployment(ctx, fields)
+	n, err := store.Q.TransitionDeployment(ctx, fields)
 	if err != nil {
 		return err
 	}
 	if n == 1 {
-		s.log.InfoContext(ctx, "deployment status changed", "deployment", d.ID, "sha", d.CommitSha[:7], "from", d.Status, "to", to)
+		log.InfoContext(ctx, "deployment status changed", "deployment", d.ID, "sha", d.CommitSha[:7], "from", d.Status, "to", to)
 	}
 	return nil
 }
@@ -220,6 +240,10 @@ func (s *Syncer) failureReason(ctx context.Context, token string, p db.Project, 
 // describe turns a sync error into a message for the dashboard, and says whether it
 // is something the user can fix (true) or an internal failure (false).
 func describe(err error, p db.Project) (string, bool) {
+	var gitopsErr *gitopsError
+	if errors.As(err, &gitopsErr) {
+		return describeGitOps(gitopsErr), true
+	}
 	if errors.Is(err, auth.ErrNoGitHubToken) {
 		return "Sign in with GitHub so Aether can read this repository's builds.", true
 	}

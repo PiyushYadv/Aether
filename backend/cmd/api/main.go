@@ -16,6 +16,7 @@ import (
 	"aether/internal/database"
 	"aether/internal/deployments"
 	"aether/internal/github"
+	"aether/internal/kube"
 	"aether/internal/platform/crypto"
 	"aether/internal/platform/logging"
 	"aether/internal/server"
@@ -72,8 +73,30 @@ func run() error {
 	tokens := auth.NewTokens(store, cipher, gh)
 	syncer := deployments.NewSyncer(store, tokens, github.NewActionsClient(cfg.GitHub.APIBaseURL), log)
 
+	// Deploying needs both a GitOps repository (to commit image tags to) and read-only
+	// access to the cluster (to see whether the rollout worked). With either missing,
+	// builds stay "built" and the dashboard says why.
+	var kubeReader kube.Reader
+	if cfg.K8sAPIURL != "" {
+		if c, err := kube.NewClient(cfg.K8sAPIURL, cfg.K8sTokenFile, cfg.K8sCAFile); err != nil {
+			log.Warn("Kubernetes access not available: deploys disabled (run `make cluster-up`)", "err", err)
+		} else {
+			kubeReader = c
+		}
+	}
+	syncer.SetGitOps(deployments.GitOps{Repo: cfg.GitOpsRepo, Branch: cfg.GitOpsBranch}, kubeReader != nil)
+	if syncer.DeploysEnabled() {
+		log.Info("deploys enabled", "gitops_repo", cfg.GitOpsRepo, "kubernetes", cfg.K8sAPIURL)
+	} else if cfg.GitOpsRepo == "" {
+		log.Warn("GITOPS_REPO not set: built images are not deployed")
+	}
+
 	// Background loops: goroutines with a ticker, stopped by ctx on shutdown.
 	go every(ctx, cfg.SyncInterval, syncer.SyncAll)
+	if kubeReader != nil {
+		watcher := deployments.NewWatcher(store, kubeReader, cfg.RolloutTimeout, log)
+		go every(ctx, 5*time.Second, watcher.CheckAll)
+	}
 	go every(ctx, time.Hour, func(ctx context.Context) {
 		n, err := store.Q.DeleteExpiredSessions(ctx)
 		if err != nil {

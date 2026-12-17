@@ -12,8 +12,58 @@ import (
 	"github.com/google/uuid"
 )
 
+const countDeploying = `-- name: CountDeploying :one
+SELECT count(*) FROM deployments WHERE project_id = $1 AND status = 'deploying'
+`
+
+func (q *Queries) CountDeploying(ctx context.Context, projectID uuid.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, countDeploying, projectID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const getDeployCandidate = `-- name: GetDeployCandidate :one
+SELECT d.id, d.project_id, d.kind, d.status, d.commit_sha, d.commit_message, d.commit_author, d.image, d.workflow_run_id, d.run_attempt, d.workflow_run_url, d.error, d.started_at, d.built_at, d.finished_at, d.created_at, d.updated_at, d.gitops_commit_sha, d.deploy_started_at FROM deployments d
+WHERE d.project_id = $1 AND d.status = 'built'
+  AND NOT EXISTS (
+      SELECT 1 FROM deployments n
+      WHERE n.project_id = d.project_id AND n.deploy_started_at IS NOT NULL AND n.created_at > d.created_at)
+ORDER BY d.created_at DESC
+LIMIT 1
+`
+
+// The newest built image that nothing newer has already been deployed over. Older built
+// images that were skipped stay "built" (they were built, never deployed).
+func (q *Queries) GetDeployCandidate(ctx context.Context, projectID uuid.UUID) (Deployment, error) {
+	row := q.db.QueryRow(ctx, getDeployCandidate, projectID)
+	var i Deployment
+	err := row.Scan(
+		&i.ID,
+		&i.ProjectID,
+		&i.Kind,
+		&i.Status,
+		&i.CommitSha,
+		&i.CommitMessage,
+		&i.CommitAuthor,
+		&i.Image,
+		&i.WorkflowRunID,
+		&i.RunAttempt,
+		&i.WorkflowRunUrl,
+		&i.Error,
+		&i.StartedAt,
+		&i.BuiltAt,
+		&i.FinishedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.GitopsCommitSha,
+		&i.DeployStartedAt,
+	)
+	return i, err
+}
+
 const getDeployment = `-- name: GetDeployment :one
-SELECT id, project_id, kind, status, commit_sha, commit_message, commit_author, image, workflow_run_id, run_attempt, workflow_run_url, error, started_at, built_at, finished_at, created_at, updated_at FROM deployments WHERE id = $1 AND project_id = $2
+SELECT id, project_id, kind, status, commit_sha, commit_message, commit_author, image, workflow_run_id, run_attempt, workflow_run_url, error, started_at, built_at, finished_at, created_at, updated_at, gitops_commit_sha, deploy_started_at FROM deployments WHERE id = $1 AND project_id = $2
 `
 
 type GetDeploymentParams struct {
@@ -42,12 +92,14 @@ func (q *Queries) GetDeployment(ctx context.Context, arg GetDeploymentParams) (D
 		&i.FinishedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.GitopsCommitSha,
+		&i.DeployStartedAt,
 	)
 	return i, err
 }
 
 const getDeploymentByRun = `-- name: GetDeploymentByRun :one
-SELECT id, project_id, kind, status, commit_sha, commit_message, commit_author, image, workflow_run_id, run_attempt, workflow_run_url, error, started_at, built_at, finished_at, created_at, updated_at FROM deployments WHERE project_id = $1 AND workflow_run_id = $2 AND run_attempt = $3
+SELECT id, project_id, kind, status, commit_sha, commit_message, commit_author, image, workflow_run_id, run_attempt, workflow_run_url, error, started_at, built_at, finished_at, created_at, updated_at, gitops_commit_sha, deploy_started_at FROM deployments WHERE project_id = $1 AND workflow_run_id = $2 AND run_attempt = $3
 `
 
 type GetDeploymentByRunParams struct {
@@ -77,6 +129,8 @@ func (q *Queries) GetDeploymentByRun(ctx context.Context, arg GetDeploymentByRun
 		&i.FinishedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.GitopsCommitSha,
+		&i.DeployStartedAt,
 	)
 	return i, err
 }
@@ -120,7 +174,7 @@ func (q *Queries) InsertBuildDeployment(ctx context.Context, arg InsertBuildDepl
 }
 
 const listBuildingDeployments = `-- name: ListBuildingDeployments :many
-SELECT id, project_id, kind, status, commit_sha, commit_message, commit_author, image, workflow_run_id, run_attempt, workflow_run_url, error, started_at, built_at, finished_at, created_at, updated_at FROM deployments WHERE project_id = $1 AND status = 'building'
+SELECT id, project_id, kind, status, commit_sha, commit_message, commit_author, image, workflow_run_id, run_attempt, workflow_run_url, error, started_at, built_at, finished_at, created_at, updated_at, gitops_commit_sha, deploy_started_at FROM deployments WHERE project_id = $1 AND status = 'building'
 `
 
 func (q *Queries) ListBuildingDeployments(ctx context.Context, projectID uuid.UUID) ([]Deployment, error) {
@@ -150,6 +204,64 @@ func (q *Queries) ListBuildingDeployments(ctx context.Context, projectID uuid.UU
 			&i.FinishedAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.GitopsCommitSha,
+			&i.DeployStartedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listDeploying = `-- name: ListDeploying :many
+SELECT d.id, d.project_id, d.kind, d.status, d.commit_sha, d.commit_message, d.commit_author, d.image, d.workflow_run_id, d.run_attempt, d.workflow_run_url, d.error, d.started_at, d.built_at, d.finished_at, d.created_at, d.updated_at, d.gitops_commit_sha, d.deploy_started_at, p.namespace, p.health_check_path
+FROM deployments d JOIN projects p ON p.id = d.project_id
+WHERE d.status = 'deploying'
+ORDER BY d.deploy_started_at
+`
+
+type ListDeployingRow struct {
+	Deployment      Deployment
+	Namespace       string
+	HealthCheckPath string
+}
+
+// Every rollout in progress, with what the watcher needs from its project.
+func (q *Queries) ListDeploying(ctx context.Context) ([]ListDeployingRow, error) {
+	rows, err := q.db.Query(ctx, listDeploying)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListDeployingRow{}
+	for rows.Next() {
+		var i ListDeployingRow
+		if err := rows.Scan(
+			&i.Deployment.ID,
+			&i.Deployment.ProjectID,
+			&i.Deployment.Kind,
+			&i.Deployment.Status,
+			&i.Deployment.CommitSha,
+			&i.Deployment.CommitMessage,
+			&i.Deployment.CommitAuthor,
+			&i.Deployment.Image,
+			&i.Deployment.WorkflowRunID,
+			&i.Deployment.RunAttempt,
+			&i.Deployment.WorkflowRunUrl,
+			&i.Deployment.Error,
+			&i.Deployment.StartedAt,
+			&i.Deployment.BuiltAt,
+			&i.Deployment.FinishedAt,
+			&i.Deployment.CreatedAt,
+			&i.Deployment.UpdatedAt,
+			&i.Deployment.GitopsCommitSha,
+			&i.Deployment.DeployStartedAt,
+			&i.Namespace,
+			&i.HealthCheckPath,
 		); err != nil {
 			return nil, err
 		}
@@ -162,7 +274,7 @@ func (q *Queries) ListBuildingDeployments(ctx context.Context, projectID uuid.UU
 }
 
 const listDeployments = `-- name: ListDeployments :many
-SELECT id, project_id, kind, status, commit_sha, commit_message, commit_author, image, workflow_run_id, run_attempt, workflow_run_url, error, started_at, built_at, finished_at, created_at, updated_at FROM deployments WHERE project_id = $1 ORDER BY created_at DESC, id DESC LIMIT $2
+SELECT id, project_id, kind, status, commit_sha, commit_message, commit_author, image, workflow_run_id, run_attempt, workflow_run_url, error, started_at, built_at, finished_at, created_at, updated_at, gitops_commit_sha, deploy_started_at FROM deployments WHERE project_id = $1 ORDER BY created_at DESC, id DESC LIMIT $2
 `
 
 type ListDeploymentsParams struct {
@@ -197,6 +309,8 @@ func (q *Queries) ListDeployments(ctx context.Context, arg ListDeploymentsParams
 			&i.FinishedAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.GitopsCommitSha,
+			&i.DeployStartedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -215,18 +329,22 @@ SET status      = $1,
     started_at  = COALESCE($3, started_at),
     built_at    = COALESCE($4, built_at),
     finished_at = COALESCE($5, finished_at),
+    gitops_commit_sha = COALESCE($6, gitops_commit_sha),
+    deploy_started_at = COALESCE($7, deploy_started_at),
     updated_at  = now()
-WHERE id = $6 AND status = $7
+WHERE id = $8 AND status = $9
 `
 
 type TransitionDeploymentParams struct {
-	ToStatus   string
-	Error      *string
-	StartedAt  *time.Time
-	BuiltAt    *time.Time
-	FinishedAt *time.Time
-	ID         uuid.UUID
-	FromStatus string
+	ToStatus        string
+	Error           *string
+	StartedAt       *time.Time
+	BuiltAt         *time.Time
+	FinishedAt      *time.Time
+	GitopsCommitSha *string
+	DeployStartedAt *time.Time
+	ID              uuid.UUID
+	FromStatus      string
 }
 
 // Compare-and-set: only moves the row if it is still in the status the caller saw, so
@@ -238,6 +356,8 @@ func (q *Queries) TransitionDeployment(ctx context.Context, arg TransitionDeploy
 		arg.StartedAt,
 		arg.BuiltAt,
 		arg.FinishedAt,
+		arg.GitopsCommitSha,
+		arg.DeployStartedAt,
 		arg.ID,
 		arg.FromStatus,
 	)

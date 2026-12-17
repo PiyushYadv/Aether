@@ -40,6 +40,7 @@ type env struct {
 	cipher *crypto.Cipher
 	gh     *fakeActions        // fake GitHub Actions API
 	syncer *deployments.Syncer // the same syncer the background loop uses
+	store  *database.Store
 }
 
 func setup(t *testing.T, gh github.OAuth) *env {
@@ -76,7 +77,7 @@ func setup(t *testing.T, gh github.OAuth) *env {
 	h := server.New(server.Deps{Config: cfg, Store: store, Cipher: cipher, GitHub: gh, Syncer: syncer, Logger: logger})
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
-	return &env{router: h, t: t, srv: srv, pool: pool, cipher: cipher, gh: actions, syncer: syncer}
+	return &env{router: h, t: t, srv: srv, pool: pool, cipher: cipher, gh: actions, syncer: syncer, store: store}
 }
 
 // client is one browser: its own cookie jar, no automatic redirects.

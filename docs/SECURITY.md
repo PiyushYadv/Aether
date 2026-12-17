@@ -31,16 +31,25 @@ Basic, explainable controls. Each one lists the test that proves it.
 | Over-broad CI permissions | Workflow default `contents: read`; only the build job gets `packages: write` | `TestWorkflowStructure` |
 | Token used after it expired | Refreshed under `SELECT … FOR UPDATE` (refresh tokens are single-use); new pair stored encrypted | `TestExpiredTokenIsRefreshed` |
 | Container escape / privilege | API image is distroless, runs as non-root (uid 65532), no shell | `backend/Dockerfile` |
+| Aether compromised → cluster compromised | Aether's ServiceAccount can only get/list/watch Deployments, ReplicaSets, Pods, pod logs and Events. No writes, no Secrets. Only Argo CD changes the cluster. | `kubectl auth can-i --list` on the live cluster; `TestClient` (only GET requests) |
+| Talking to the wrong API server | The Kubernetes client trusts only the cluster's CA certificate; token and CA are files in a git-ignored, `0600` folder | `TestClient` (a server signed by another CA is refused) |
+| A values file deploying somewhere it shouldn't | Argo CD AppProject `aether`: source only the GitOps repo, destination only `aether-*` namespaces, only Deployments, Services and Namespaces | `infrastructure/argocd/project.yaml` |
+| Project settings injecting YAML into the GitOps repo | Values are JSON-quoted; parsed back with unknown keys rejected | `TestValues` |
+| Two writers overwriting each other in Git | Every update names the file's current blob SHA; GitHub answers 409 if it changed | `TestContents`, fake GitHub enforces it |
+| App containers with too many privileges | Chart: `runAsNonRoot`, `RuntimeDefault` seccomp, no privilege escalation, read-only root filesystem, all capabilities dropped, no service-account token mounted | live: an image with a named `USER` was refused, and Aether reported why |
+| A bad version taking the app down | Rolling update with `maxUnavailable: 0` and readiness probes: old pods keep serving until new ones are ready | live check (failed rollouts left the previous pods untouched) |
 
 ## Rules for later steps (from the plan)
 
-- No secret values in the GitOps repository (S3).
-- Aether's Kubernetes access is read-only (pods, logs, events, Argo CD Applications); only Argo CD
-  changes the cluster (S3).
+- No secret values in the GitOps repository: it holds image names, ports and sizes only.
 - Nothing is created on a paid cloud service without explicit approval (S6).
 
 ## Known limits (accepted for this project)
 
 - Rate-limit counters are per process; with several API replicas each counts separately.
 - No secret management for application environment variables (out of scope for the simplified version).
-- No audit log; Git history of the GitOps repo will be the record of what was deployed (from S3).
+- No audit log; the GitOps repo's Git history is the record of what was deployed and when.
+- Aether's read-only role is cluster-wide (namespaces are created per project), so it can read
+  pods in every namespace, not only `aether-*` ones. It still cannot read Secrets.
+- Argo CD itself keeps its default (broad) permissions; the AppProject limits what Aether's apps can do.
+- The service-account token is long-lived (a Secret). Delete `aether-reader-token` to revoke it.

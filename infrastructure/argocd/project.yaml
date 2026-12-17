@@ -1,0 +1,23 @@
+# The Argo CD project every Aether app belongs to. It limits what a values file in the GitOps
+# repo can do: apps come only from that repo, go only into aether-* namespaces, and may create
+# only Deployments and Services (plus their namespace).
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: aether
+  namespace: argocd
+spec:
+  description: Apps deployed by Aether
+  sourceRepos:
+    - __GITOPS_REPO_URL__
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: "aether-*"
+  clusterResourceWhitelist:
+    - group: ""
+      kind: Namespace
+  namespaceResourceWhitelist:
+    - group: apps
+      kind: Deployment
+    - group: ""
+      kind: Service

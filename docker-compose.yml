@@ -28,6 +28,12 @@ services:
       DATABASE_URL: postgres://aether:aether@postgres:5432/aether?sslmode=disable
       HTTP_ADDR: ":8080"
       MIGRATE_ON_START: "true"
+      # The Kind cluster's API server, reached from inside Docker (see infrastructure/kubernetes/kind.yaml).
+      K8S_API_URL: https://host.docker.internal:6443
+      K8S_TOKEN_FILE: /etc/aether/k8s/token
+      K8S_CA_FILE: /etc/aether/k8s/ca.crt
+    volumes:
+      - ./.aether/k8s:/etc/aether/k8s:ro   # read-only cluster credentials from `make cluster-up`
     ports: ["127.0.0.1:8080:8080"]
     depends_on:
       postgres: { condition: service_healthy }

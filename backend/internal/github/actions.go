@@ -2,10 +2,8 @@ package github
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -106,32 +104,5 @@ func (c *ActionsClient) ListRunJobs(ctx context.Context, token, repo string, run
 }
 
 func (c *ActionsClient) get(ctx context.Context, token, path string, into any) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.APIBaseURL+path, nil)
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("User-Agent", "aether")
-	res, err := c.HTTP.Do(req)
-	if err != nil {
-		return err
-	}
-	defer res.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(res.Body, 4<<20))
-	if err != nil {
-		return err
-	}
-	if res.StatusCode != http.StatusOK {
-		var e struct {
-			Message string `json:"message"`
-		}
-		_ = json.Unmarshal(body, &e)
-		if e.Message == "" {
-			e.Message = http.StatusText(res.StatusCode)
-		}
-		return &APIError{Status: res.StatusCode, Message: e.Message}
-	}
-	return json.Unmarshal(body, into)
+	return c.do(ctx, http.MethodGet, token, path, nil, into)
 }

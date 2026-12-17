@@ -17,10 +17,16 @@ import (
 )
 
 type Handler struct {
-	store *database.Store
+	store    *database.Store
+	undeploy func(context.Context, db.Project) error
 }
 
-func NewHandler(store *database.Store) *Handler { return &Handler{store: store} }
+// NewHandler returns the project handlers. undeploy is called before a project is
+// deleted, to remove its app from the cluster (through the GitOps repository); if it
+// fails, the project is kept so nothing is left running without a project.
+func NewHandler(store *database.Store, undeploy func(context.Context, db.Project) error) *Handler {
+	return &Handler{store: store, undeploy: undeploy}
+}
 
 type ctxKey struct{}
 
@@ -174,6 +180,11 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) error {
 
 func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) error {
 	p := FromContext(r.Context())
+	if h.undeploy != nil {
+		if err := h.undeploy(r.Context(), p); err != nil {
+			return err
+		}
+	}
 	if _, err := h.store.Q.DeleteProject(r.Context(), db.DeleteProjectParams{ID: p.ID, OwnerID: p.OwnerID}); err != nil {
 		return err
 	}

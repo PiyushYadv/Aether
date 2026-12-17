@@ -37,12 +37,21 @@ type deploymentDTO struct {
 	StartedAt      *time.Time `json:"started_at"`
 	BuiltAt        *time.Time `json:"built_at"`
 	FinishedAt     *time.Time `json:"finished_at"`
-	CreatedAt      time.Time  `json:"created_at"`
-	UpdatedAt      time.Time  `json:"updated_at"`
+	// The GitOps commit that set this image tag, and when it was made (S3).
+	GitOpsCommitSHA *string    `json:"gitops_commit_sha"`
+	GitOpsCommitURL *string    `json:"gitops_commit_url"`
+	DeployStartedAt *time.Time `json:"deploy_started_at"`
+	CreatedAt       time.Time  `json:"created_at"`
+	UpdatedAt       time.Time  `json:"updated_at"`
 }
 
-func toDTO(d db.Deployment) deploymentDTO {
-	return deploymentDTO{ID: d.ID, Kind: d.Kind, Status: d.Status, CommitSHA: d.CommitSha, CommitMessage: d.CommitMessage,
+func (h *Handler) toDTO(d db.Deployment) deploymentDTO {
+	var commitURL *string
+	if d.GitopsCommitSha != nil && h.syncer.gitops.Repo != "" {
+		u := "https://github.com/" + h.syncer.gitops.Repo + "/commit/" + *d.GitopsCommitSha
+		commitURL = &u
+	}
+	return deploymentDTO{GitOpsCommitSHA: d.GitopsCommitSha, GitOpsCommitURL: commitURL, DeployStartedAt: d.DeployStartedAt, ID: d.ID, Kind: d.Kind, Status: d.Status, CommitSHA: d.CommitSha, CommitMessage: d.CommitMessage,
 		CommitAuthor: d.CommitAuthor, Image: d.Image, WorkflowRunID: d.WorkflowRunID, RunAttempt: d.RunAttempt, WorkflowRunURL: d.WorkflowRunUrl,
 		Error: d.Error, StartedAt: d.StartedAt, BuiltAt: d.BuiltAt, FinishedAt: d.FinishedAt, CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt}
 }
@@ -73,10 +82,11 @@ func (h *Handler) writeList(w http.ResponseWriter, r *http.Request, projectID uu
 	}
 	out := make([]deploymentDTO, 0, len(rows))
 	for _, d := range rows {
-		out = append(out, toDTO(d))
+		out = append(out, h.toDTO(d))
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{
 		"deployments": out, "last_synced_at": p.LastSyncedAt, "sync_error": p.SyncError,
+		"deploys_enabled": h.syncer.DeploysEnabled(), "namespace": p.Namespace,
 	})
 	return nil
 }
@@ -93,7 +103,7 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	httpx.WriteJSON(w, http.StatusOK, toDTO(d))
+	httpx.WriteJSON(w, http.StatusOK, h.toDTO(d))
 	return nil
 }
 

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Aether API
-  version: 0.3.0
+  version: 0.4.0
   description: |
     Aether self-service deployment platform API.
 
@@ -155,10 +155,12 @@ paths:
     delete:
       tags: [projects]
       summary: Delete a project
+      description: Also removes the project's folder from the GitOps repository, so Argo CD deletes the running app. If that fails, the project is kept.
       security: [{ session: [] }]
       responses:
         "204": { description: Deleted }
         "404": { $ref: "#/components/responses/Error" }
+        "502": { $ref: "#/components/responses/Error" }
 
   /projects/{projectID}/workflow:
     parameters: [{ $ref: "#/components/parameters/projectID" }]
@@ -306,7 +308,10 @@ components:
         error: { type: [string, "null"] }
         started_at: { type: [string, "null"], format: date-time }
         built_at: { type: [string, "null"], format: date-time }
-        finished_at: { type: [string, "null"], format: date-time }
+        finished_at: { type: [string, "null"], format: date-time, description: When it became healthy or failed }
+        gitops_commit_sha: { type: [string, "null"], description: Commit in the GitOps repo that set this image tag }
+        gitops_commit_url: { type: [string, "null"] }
+        deploy_started_at: { type: [string, "null"], format: date-time, description: When that commit was made }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
     DeploymentList:
@@ -315,3 +320,5 @@ components:
         deployments: { type: array, items: { $ref: "#/components/schemas/Deployment" } }
         last_synced_at: { type: [string, "null"], format: date-time }
         sync_error: { type: [string, "null"] }
+        deploys_enabled: { type: boolean, description: "False when no GitOps repo or cluster access is configured: builds stay built" }
+        namespace: { type: string, description: Kubernetes namespace the app runs in }

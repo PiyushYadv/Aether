@@ -67,6 +67,9 @@ export interface Deployment {
   started_at: string | null;
   built_at: string | null;
   finished_at: string | null;
+  gitops_commit_sha: string | null;
+  gitops_commit_url: string | null;
+  deploy_started_at: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -75,6 +78,8 @@ export interface DeploymentList {
   deployments: Deployment[];
   last_synced_at: string | null;
   sync_error: string | null;
+  deploys_enabled: boolean;
+  namespace: string;
 }
 
 export interface WorkflowFile {

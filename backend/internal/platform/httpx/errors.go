@@ -28,6 +28,9 @@ func Unauthorized(msg string) *Error {
 func Forbidden(msg string) *Error { return &Error{http.StatusForbidden, "forbidden", msg, nil} }
 func NotFound(msg string) *Error  { return &Error{http.StatusNotFound, "not_found", msg, nil} }
 func Conflict(msg string) *Error  { return &Error{http.StatusConflict, "conflict", msg, nil} }
+
+// Upstream reports that a service Aether depends on (GitHub) refused or failed a request.
+func Upstream(msg string) *Error { return &Error{http.StatusBadGateway, "upstream_error", msg, nil} }
 func Validation(fields map[string]string) *Error {
 	return &Error{http.StatusUnprocessableEntity, "validation_failed", "Some fields are invalid.", fields}
 }

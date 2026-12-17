@@ -62,6 +62,8 @@ Six moving parts, each with one job:
 | D8 | **No secret management**: plain, non-secret environment variables only (or none in step S1) | AES-GCM encrypted write-only secrets | "Complex secrets management" is out of scope. Real secrets never go into the GitOps repo. |
 | D9 | **Read-only Kubernetes access** for Aether (pods, logs, events, Argo CD Applications) | Same, plus Secrets | Aether never writes to the cluster; only Argo CD does. |
 | D10 | **Terraform + AWS are optional** and applied only with your explicit approval | Phase 6 | Everything core runs free on a laptop. |
+| D11 | **One rollout per project at a time**; a newer build waits, older ones are never deployed over newer ones | Deployment queue in the worker | Easy to reason about; enforced by a partial unique index |
+| D12 | **Images built for amd64 and arm64** | amd64 only | Kind on Apple Silicon is arm64; found in the live check |
 
 Kept from the full version because they are basic and cheap: GitHub sign-in with `state` + PKCE,
 server-side sessions (hashed tokens, HttpOnly cookie), the user's GitHub token encrypted at rest,
@@ -143,8 +145,8 @@ twice never creates two deployments, and a "Re-run" on GitHub is a new deploymen
 |---|---|---|
 | S2 | **GitHub App** client ID + secret (sign-in), permissions: Actions **read**, Contents **read & write**, Metadata read; installed on your app repo **and** the GitOps repo | Aether reads workflow runs and commits image tags using your signed-in token |
 | S2 | A test **app repository** (Aether provides `examples/hello-go`) | The demo |
-| S3 | A **GitOps repository** (empty, private is fine) | Desired state for Argo CD |
-| S3 | `brew install kind kubectl helm argocd` | Local cluster |
+| S3 | A **GitOps repository** (public: no secrets in it, and Argo CD needs no credentials); the GitHub App installed on it | Desired state for Argo CD |
+| S3 | `brew install kind kubectl helm` (the `argocd` CLI is not needed) | Local cluster |
 | S3 | Make the GHCR package public (or add an image pull secret) | Kind pulling the image |
 | S6 (optional) | AWS account; explicit approval before any `terraform apply` | EKS |
 

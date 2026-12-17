@@ -10,3 +10,4 @@ backend/bin/
 .DS_Store
 .terraform/
 *.tfstate*
+.aether/

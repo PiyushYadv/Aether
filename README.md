@@ -5,9 +5,10 @@ Docker image; Aether writes the new image tag to a GitOps repository; Argo CD de
 Kubernetes; Prometheus and Grafana watch it. The Aether dashboard shows deployment history, health,
 logs and metrics, and rolls back with one click.
 
-> **Status: steps S1–S2 of 7 done.** Sign-in, projects, the generated GitHub Actions workflow and
-> build history (GitHub runs polled into deployments) work, tested against a fake GitHub API and
-> checked live on GitHub. Deploying to Kubernetes arrives in S3. Exactly what is done, and how each part was
+> **Status: steps S1–S3 of 7 done.** Push to GitHub → tests and image build in GitHub Actions →
+> Aether commits the image tag to a GitOps repo → Argo CD rolls it out to a local Kind cluster →
+> Aether reports healthy or failed with the reason. Checked live end to end; rollback and logs
+> arrive in S4. Exactly what is done, and how each part was
 > verified: [docs/IMPLEMENTATION_PROGRESS.md](docs/IMPLEMENTATION_PROGRESS.md).
 >
 > This is the simplified version of a larger design, which is saved in
@@ -69,10 +70,28 @@ make up-all
 1. GitHub → Settings → Developer settings → **GitHub Apps** → New GitHub App.
 2. Callback URL: `http://localhost:3000/api/v1/auth/github/callback`. Webhook: uncheck "Active"
    (Aether polls GitHub instead of receiving webhooks).
-3. Repository permissions: **Actions: Read-only**, **Contents: Read and write** (S3 commits to the
-   GitOps repo), Metadata: Read-only. Install the App on your app repository.
+3. Repository permissions: **Actions: Read-only**, **Contents: Read and write** (Aether commits to
+   the GitOps repo), Metadata: Read-only. Install the App on your app repository **and** the
+   GitOps repository.
 4. Put the App's **Client ID** and a generated **client secret** into `.env` as
    `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET`, and restart the API.
+
+### Deploying to a local Kubernetes cluster (free)
+
+Needs `kind`, `kubectl` and `helm` (`brew install kind kubectl helm`), and about 2 GB of Docker
+memory.
+
+1. Create an empty **public** GitHub repository for the GitOps state (it holds no secrets) and add
+   `GITOPS_REPO=<owner>/<name>` to `.env`.
+2. `make gitops-init`: copies the Helm chart into it.
+3. `make cluster-up`: creates the Kind cluster `aether`, installs Argo CD, points it at the GitOps
+   repo and writes Aether's read-only cluster credentials to `.aether/k8s/` (git-ignored).
+4. Restart the API (`make up-all`). The log says `deploys enabled`.
+5. Make the image package public on GitHub (Packages → package → settings), so Kind can pull it.
+
+Every successful build is now deployed. `make argocd-ui` opens Argo CD on
+http://localhost:8081; `make app-forward NS=<namespace>` opens an app on http://localhost:8082.
+`make cluster-down` deletes the cluster.
 
 ## Tests
 
@@ -107,6 +126,7 @@ backend/
   api/openapi.yaml     API contract
   tests/               integration tests
 examples/hello-go/      demo app: Go service, tests, Dockerfile
+infrastructure/        Kind config, Argo CD setup, the app Helm chart, Aether's read-only RBAC
 docs/                  plan, architecture, security, API, database, interview guide, progress
 ```
 

@@ -1,0 +1,10 @@
+# Defaults. Aether writes apps/<namespace>/values.yaml in the GitOps repo, which overrides these.
+image:
+  repository: ""   # required, e.g. ghcr.io/owner/repo
+  tag: ""          # required: the commit SHA
+port: 8080
+replicas: 1
+healthCheckPath: /healthz
+resources:
+  cpuMillicores: 250
+  memoryMiB: 256

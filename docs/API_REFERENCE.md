@@ -37,9 +37,9 @@ The machine-readable contract is [`backend/api/openapi.yaml`](../backend/api/ope
 | POST | `/projects` | Create. Required: `name`, `repo_full_name`, `port`. Defaults: branch `main`, test command `go test ./...`, Dockerfile `Dockerfile`, context `.`, health `/healthz`, 1 replica, 250 millicores, 256 MiB. `slug` is derived from the name if omitted. |
 | GET | `/projects/{id}` | |
 | PATCH | `/projects/{id}` | Send only what changes. `slug` and `repo_full_name` cannot change (422). |
-| DELETE | `/projects/{id}` | 204 |
+| DELETE | `/projects/{id}` | 204. Also removes the app from the GitOps repo; if GitHub refuses, 502 and the project is kept. |
 | GET | `/projects/{id}/workflow` | `{path, content, image_repository}`: the workflow YAML to commit |
-| GET | `/projects/{id}/deployments` | `{deployments, last_synced_at, sync_error}`, 50 newest first |
+| GET | `/projects/{id}/deployments` | `{deployments, last_synced_at, sync_error, deploys_enabled, namespace}`, 50 newest first. Each deployment includes `gitops_commit_sha`, `gitops_commit_url` and `deploy_started_at` once it was deployed. |
 | POST | `/projects/{id}/deployments/sync` | Check GitHub now; same response. Fixable problems come back in `sync_error`, not as an HTTP error. 10/min per user. |
 | GET | `/projects/{id}/deployments/{deploymentID}` | One deployment |
 

@@ -1,0 +1,61 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: app
+  labels:
+    {{- include "app.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicas | int }}
+  revisionHistoryLimit: 5
+  # If new pods are not ready within this time, Kubernetes marks the rollout as failed
+  # (condition Progressing=False, reason ProgressDeadlineExceeded). Aether reads that.
+  progressDeadlineSeconds: 120
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1        # start one new pod at a time
+      maxUnavailable: 0  # never stop an old pod before a new one is ready
+  selector:
+    matchLabels:
+      {{- include "app.selector" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "app.labels" . | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: app
+          image: "{{ required "image.repository is required" .Values.image.repository }}:{{ required "image.tag is required" .Values.image.tag }}"
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: {{ .Values.port | int }}
+          readinessProbe:   # receive traffic only when this passes
+            httpGet:
+              path: {{ .Values.healthCheckPath | quote }}
+              port: http
+            periodSeconds: 5
+            failureThreshold: 3
+          livenessProbe:    # restart the container when this keeps failing
+            httpGet:
+              path: {{ .Values.healthCheckPath | quote }}
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: "{{ .Values.resources.cpuMillicores | int }}m"
+              memory: "{{ .Values.resources.memoryMiB | int }}Mi"
+            limits:
+              memory: "{{ .Values.resources.memoryMiB | int }}Mi"
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]

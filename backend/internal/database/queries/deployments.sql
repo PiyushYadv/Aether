@@ -20,6 +20,8 @@ SET status      = sqlc.arg(to_status),
     started_at  = COALESCE(sqlc.narg(started_at), started_at),
     built_at    = COALESCE(sqlc.narg(built_at), built_at),
     finished_at = COALESCE(sqlc.narg(finished_at), finished_at),
+    gitops_commit_sha = COALESCE(sqlc.narg(gitops_commit_sha), gitops_commit_sha),
+    deploy_started_at = COALESCE(sqlc.narg(deploy_started_at), deploy_started_at),
     updated_at  = now()
 WHERE id = sqlc.arg(id) AND status = sqlc.arg(from_status);
 
@@ -28,3 +30,24 @@ SELECT * FROM deployments WHERE project_id = $1 ORDER BY created_at DESC, id DES
 
 -- name: GetDeployment :one
 SELECT * FROM deployments WHERE id = $1 AND project_id = $2;
+
+-- name: GetDeployCandidate :one
+-- The newest built image that nothing newer has already been deployed over. Older built
+-- images that were skipped stay "built" (they were built, never deployed).
+SELECT d.* FROM deployments d
+WHERE d.project_id = $1 AND d.status = 'built'
+  AND NOT EXISTS (
+      SELECT 1 FROM deployments n
+      WHERE n.project_id = d.project_id AND n.deploy_started_at IS NOT NULL AND n.created_at > d.created_at)
+ORDER BY d.created_at DESC
+LIMIT 1;
+
+-- name: CountDeploying :one
+SELECT count(*) FROM deployments WHERE project_id = $1 AND status = 'deploying';
+
+-- name: ListDeploying :many
+-- Every rollout in progress, with what the watcher needs from its project.
+SELECT sqlc.embed(d), p.namespace, p.health_check_path
+FROM deployments d JOIN projects p ON p.id = d.project_id
+WHERE d.status = 'deploying'
+ORDER BY d.deploy_started_at;

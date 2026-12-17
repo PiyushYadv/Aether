@@ -33,7 +33,8 @@ export const useDeployments = (id: string) =>
   useQuery({
     queryKey: keys.deployments(id),
     queryFn: () => api<DeploymentList>(`/projects/${id}/deployments`),
-    refetchInterval: (q) => (q.state.data?.deployments.some((d) => d.status === "building") ? 5_000 : 30_000),
+    // Faster while something is in progress, so a build or rollout finishing shows up quickly.
+    refetchInterval: (q) => (q.state.data?.deployments.some((d) => d.status === "building" || d.status === "deploying") ? 5_000 : 30_000),
   });
 
 export const useWorkflow = (id: string, enabled: boolean) =>

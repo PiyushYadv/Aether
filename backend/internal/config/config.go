@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/url"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -37,6 +38,14 @@ type Config struct {
 	MigrateOnStart    bool
 	// SyncInterval is how often Aether polls GitHub Actions for new runs.
 	SyncInterval time.Duration
+	// GitOpsRepo (owner/name) is where Aether commits image tags. Empty: no deploys.
+	GitOpsRepo   string
+	GitOpsBranch string
+	// Read-only access to the cluster, for watching rollouts. Empty URL: not configured.
+	K8sAPIURL      string
+	K8sTokenFile   string
+	K8sCAFile      string
+	RolloutTimeout time.Duration
 }
 
 func (c Config) IsDevelopment() bool { return c.Env == "development" }
@@ -56,6 +65,8 @@ func (c Config) OAuthCallbackURL() string {
 
 // Origin returns scheme://host[:port] of the dashboard, the value browsers send in the Origin header.
 func (c Config) Origin() string { return c.AppOrigin.Scheme + "://" + c.AppOrigin.Host }
+
+var repoPattern = regexp.MustCompile(`^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$`)
 
 func Load() (Config, error) {
 	var errs []error
@@ -79,6 +90,22 @@ func Load() (Config, error) {
 		errs = append(errs, errors.New("SYNC_INTERVAL must be a duration of at least 5s, e.g. 20s"))
 	} else {
 		c.SyncInterval = d
+	}
+	c.GitOpsRepo = os.Getenv("GITOPS_REPO")
+	c.GitOpsBranch = get("GITOPS_BRANCH", "main")
+	if c.GitOpsRepo != "" && !repoPattern.MatchString(c.GitOpsRepo) {
+		errs = append(errs, errors.New("GITOPS_REPO must look like owner/name"))
+	}
+	c.K8sAPIURL = os.Getenv("K8S_API_URL")
+	c.K8sTokenFile = get("K8S_TOKEN_FILE", "../.aether/k8s/token")
+	c.K8sCAFile = get("K8S_CA_FILE", "../.aether/k8s/ca.crt")
+	if u, err := url.Parse(c.K8sAPIURL); c.K8sAPIURL != "" && (err != nil || u.Scheme != "https" || u.Host == "") {
+		errs = append(errs, errors.New("K8S_API_URL must be an https URL, e.g. https://127.0.0.1:6443"))
+	}
+	if d, err := time.ParseDuration(get("ROLLOUT_TIMEOUT", "10m")); err != nil || d < time.Minute {
+		errs = append(errs, errors.New("ROLLOUT_TIMEOUT must be a duration of at least 1m, e.g. 10m"))
+	} else {
+		c.RolloutTimeout = d
 	}
 	if c.Env != "development" && c.Env != "production" {
 		errs = append(errs, fmt.Errorf("AETHER_ENV must be development or production, got %q", c.Env))

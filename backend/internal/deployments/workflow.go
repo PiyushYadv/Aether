@@ -69,6 +69,7 @@ jobs:
       packages: write # lets the built-in GITHUB_TOKEN push to ghcr.io
     steps:
       - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3 # runs arm64 build steps on the amd64 runner
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
         with:
@@ -81,6 +82,9 @@ jobs:
           context: [[ q .BuildContext ]]
           file: [[ q .DockerfilePath ]]
           push: true
+          # Both CPU types: GitHub's runners and most servers are amd64; Apple Silicon
+          # laptops (running Kind) and AWS Graviton are arm64.
+          platforms: linux/amd64,linux/arm64
           tags: [[ .ImageRepository ]]:${{ github.sha }}
           build-args: VERSION=${{ github.sha }}
           cache-from: type=gha

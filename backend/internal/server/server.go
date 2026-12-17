@@ -4,6 +4,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"aether/internal/auth"
 	"aether/internal/config"
 	"aether/internal/database"
+	"aether/internal/database/db"
 	"aether/internal/deployments"
 	"aether/internal/github"
 	"aether/internal/platform/crypto"
@@ -34,7 +36,16 @@ type Deps struct {
 func New(d Deps) chi.Router {
 	sessions := auth.NewSessions(d.Store, d.Config.SessionTTL, d.Config.CookieSecure())
 	authH := auth.NewHandler(d.Config, d.Store, sessions, d.GitHub, d.Cipher)
-	projH := projects.NewHandler(d.Store)
+	projH := projects.NewHandler(d.Store, func(ctx context.Context, p db.Project) error {
+		err := d.Syncer.Undeploy(ctx, p)
+		if err == nil || errors.Is(err, auth.ErrNoGitHubToken) {
+			return nil // no GitHub token: Aether could never have deployed this project
+		}
+		if msg := deployments.UndeployProblem(err, p); msg != "" {
+			return httpx.Upstream("The project was not deleted, because its app couldn't be removed from the cluster. " + msg)
+		}
+		return err
+	})
 	depH := deployments.NewHandler(d.Store, d.Syncer)
 	authLimit := ratelimit.New(30, time.Minute) // per IP: slows down guessing and abuse of sign-in
 	apiLimit := ratelimit.New(600, time.Minute) // per user: generous for a dashboard

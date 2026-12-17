@@ -1,0 +1,16 @@
+# Local cluster: one node. The API server listens on 127.0.0.1:6443 and its certificate also
+# names host.docker.internal, so the Aether container can reach it.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: aether
+networking:
+  apiServerAddress: 127.0.0.1
+  apiServerPort: 6443
+kubeadmConfigPatches:
+  - |
+    kind: ClusterConfiguration
+    apiServer:
+      certSANs:
+        - host.docker.internal
+        - 127.0.0.1
+        - localhost

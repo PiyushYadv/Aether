@@ -1,0 +1,14 @@
+# Helm values for installing Argo CD into the local Kind cluster.
+configs:
+  cm:
+    # Check Git every 30 s instead of every 3 minutes, so a demo deploy starts quickly.
+    timeout.reconciliation: 30s
+    # The chart adds up to 60 s of random delay on top, to spread load on big
+    # installations. With a handful of local apps it only slows deploys down.
+    timeout.reconciliation.jitter: 0s
+  params:
+    server.insecure: true   # local only: the UI is reached through kubectl port-forward
+dex:
+  enabled: false
+notifications:
+  enabled: false

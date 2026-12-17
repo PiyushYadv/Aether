@@ -8,11 +8,48 @@ Plan: [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md). The larger original desi
 |---|---|
 | S1. Simplify the foundation | ✅ 2026-12-17 |
 | S2. CI (example app, workflow, GitHub poller, deployment history) | ✅ 2026-12-17, verified live on GitHub |
-| S3. CD with GitOps (Kind, Argo CD, Helm chart, rollout watching) | 🔜 next |
+| S3. CD with GitOps (Kind, Argo CD, Helm chart, rollout watching) | ✅ 2026-12-17, verified live |
+| S4. Operate (pods, logs, rollback) | 🔜 next |
 | S4. Operate (status, logs, rollback, health checks) | 🔜 |
 | S5. Monitor (Prometheus, Grafana) | 🔜 |
 | S6. Cloud with Terraform (optional, approval required) | 🔜 |
 | S7. Polish | 🔜 |
+
+## S3. CD with GitOps ✅
+
+| Item | Status | Verified by |
+|---|---|---|
+| Local Kind cluster + Argo CD 3.6.6 (chart 10.20.12), `make cluster-up` / `cluster-down` | ✅ | ran the script; all Argo CD pods Running |
+| Generic Helm chart (`infrastructure/helm/app`): Deployment + Service, probes, resources, rolling update with `maxUnavailable: 0`, hardened `securityContext` | ✅ | `helm lint`, `helm template` (CI job added); live rollouts |
+| GitOps repo layout, `make gitops-init`; ApplicationSet (one app per `apps/<namespace>/`); AppProject limited to `aether-*` namespaces, Deployments and Services | ✅ | ApplicationSet created `aether-hello-go-228530` from Aether's first commit |
+| Aether's read-only cluster identity (ServiceAccount + ClusterRole get/list/watch, no Secrets) | ✅ | `kubectl auth can-i --list` as the service account |
+| GitHub Contents client (create/update/delete a file in one commit, SHA check) | ✅ | `TestContents` |
+| Read-only Kubernetes client (HTTPS GETs, trusts only the cluster CA) | ✅ | `TestClient` (only GETs; 404 handling; other CA refused) |
+| Deploy step: newest built image → values.yaml commit → `deploying`; one rollout per project; never older over newer; GitOps problems shown, retried | ✅ | `TestBuiltImagesAreDeployedOneAtATime`, `TestOlderBuildsAreNotDeployedOverNewerOnes`, `TestGitOpsWriteProblemsAreShown`, `TestNoDeploysWithoutClusterAccess`, `TestValues` |
+| Rollout watcher (every 5 s): healthy / failed with reason / timeout | ✅ | `TestEvaluate` (18 cases), `TestFailedRolloutsAreExplained`, `TestRolloutTimeout`; live |
+| Deleting a project removes its app (or refuses, keeping the project) | ✅ | `TestDeletingAProjectRemovesItsApp`; not yet done live |
+| Dashboard: Deploying/Healthy states, "Running now", GitOps commit link, rollout time, "deploys off" notice, `make app-forward` hint | ✅ | `deployments-card.test.tsx` (4 tests); browser |
+| Workflow builds amd64 + arm64; example Dockerfile cross-compiles and uses a numeric non-root user | ✅ | `TestWorkflowStructure`; `docker buildx` for both platforms; live |
+
+### Live check (2026-12-17, Kind on Apple Silicon)
+
+| Commit | What happened | Aether |
+|---|---|---|
+| `a694772` | Committed as GitOps `355068a` once the GitHub App was installed on `aether-gitops` (before that: 403, shown as "can't write to the GitOps repository", build stayed **built**). Pod: `ImagePullBackOff`, the image was amd64-only | **failed** after 143 s. The message then said "Is the package public?", which was wrong; fixed to name the CPU-type problem |
+| `58c60f1` | Workflow now builds amd64 + arm64; image pulled. Container refused: `runAsNonRoot` with a non-numeric `USER nonroot` | **failed** after 168 s with the kubelet's reason; message now says to use `USER 65532:65532` |
+| `f1822a8` | Numeric user (first checked by running the image through the chart in a scratch namespace) | **healthy**. Build 91 s, waited 14 s for Aether's next poll, rollout 128 s. `curl` through `kubectl port-forward` returned `{"message":"Hello from Aether!","version":"f1822a8…"}` |
+
+The 128 s rollout was almost all Argo CD noticing the commit (119 s); the pod was ready 7 s after
+the sync. The chart's default 60 s reconciliation jitter was then set to 0. Deploy time with
+that change is **not measured yet**.
+
+During the failed rollouts the earlier failed pods stayed (there was never a healthy version
+before `f1822a8`), and nothing else in the cluster was affected.
+
+### Test totals (last run)
+
+- Go: 8 unit-test packages + 29 integration tests against real PostgreSQL 17, all passing with `-race`.
+- Frontend: 23 tests in 4 files, all passing.
 
 ## S2. CI ✅
 
@@ -44,12 +81,9 @@ Aether running locally with `docker compose`.
 | API log during the check | No warnings or errors |
 
 Note: a failed deployment row still stores the image name it would have had; the dashboard does
-not show it, and S3 only deploys `built` rows.
+not show it, and only `built` rows are deployed.
 
-### Test totals (last run)
-
-- Go: 7 unit-test packages + 21 integration tests against real PostgreSQL 17, all passing with `-race`.
-- Frontend: 21 tests in 4 files, all passing.
+At the end of S2: 21 integration tests and 21 frontend tests.
 
 ## S1. Simplify the foundation ✅
 

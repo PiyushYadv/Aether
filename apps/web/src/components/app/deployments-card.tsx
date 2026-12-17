@@ -1,6 +1,6 @@
 "use client";
 
-import { AlertTriangle, ExternalLink, GitCommitHorizontal, RefreshCw, Rocket } from "lucide-react";
+import { AlertTriangle, ExternalLink, GitCommitHorizontal, Info, RefreshCw, Rocket } from "lucide-react";
 import { toast } from "sonner";
 
 import { DeploymentStatusBadge } from "@/components/app/deployment-status";
@@ -20,6 +20,8 @@ export function DeploymentsCard({ project }: { project: Project }) {
   const list = useDeployments(project.id);
   const sync = useSyncDeployments(project.id);
   const data = list.data;
+  // The newest healthy deployment is what runs now: a failed rollout leaves it running.
+  const liveId = data?.deployments.find((d) => d.status === "healthy")?.id;
 
   const checkNow = async () => {
     try {
@@ -48,8 +50,18 @@ export function DeploymentsCard({ project }: { project: Project }) {
         {data?.sync_error && (
           <Alert variant="destructive">
             <AlertTriangle />
-            <AlertTitle>Can&apos;t read builds from GitHub</AlertTitle>
+            <AlertTitle>Problem talking to GitHub</AlertTitle>
             <AlertDescription>{data.sync_error}</AlertDescription>
+          </Alert>
+        )}
+        {data && !data.deploys_enabled && data.deployments.some((d) => d.status === "built") && (
+          <Alert>
+            <Info />
+            <AlertTitle>Built images are not being deployed</AlertTitle>
+            <AlertDescription>
+              This Aether has no GitOps repository or no access to a Kubernetes cluster. Set GITOPS_REPO and run{" "}
+              <code className="font-mono">make cluster-up</code>, then restart the API.
+            </AlertDescription>
           </Alert>
         )}
         {list.isLoading && <Skeleton className="h-32" />}
@@ -74,23 +86,30 @@ export function DeploymentsCard({ project }: { project: Project }) {
               </TableHeader>
               <TableBody>
                 {data.deployments.map((d) => (
-                  <DeploymentRow key={d.id} d={d} repo={project.repo_full_name} />
+                  <DeploymentRow key={d.id} d={d} repo={project.repo_full_name} live={d.id === liveId} />
                 ))}
               </TableBody>
             </Table>
           </div>
+        )}
+        {liveId && data && (
+          <p className="text-xs text-muted-foreground">
+            Open the running app locally: <code className="font-mono">make app-forward NS={data.namespace}</code>, then{" "}
+            <span className="font-mono">http://localhost:8082</span>.
+          </p>
         )}
       </CardContent>
     </Card>
   );
 }
 
-function DeploymentRow({ d, repo }: { d: Deployment; repo: string }) {
+function DeploymentRow({ d, repo, live }: { d: Deployment; repo: string; live: boolean }) {
   const end = d.finished_at ?? d.built_at;
   return (
     <TableRow className="align-top">
       <TableCell>
         <DeploymentStatusBadge status={d.status} />
+        {live && <div className="mt-1 text-xs font-medium text-success">Running now</div>}
       </TableCell>
       <TableCell className="max-w-md whitespace-normal">
         <div className="flex items-center gap-2">
@@ -108,6 +127,15 @@ function DeploymentRow({ d, repo }: { d: Deployment; repo: string }) {
         <div className="mt-0.5 text-xs text-muted-foreground">
           {d.commit_author && <>by {d.commit_author}</>}
           {d.run_attempt > 1 && <> · re-run, attempt {d.run_attempt}</>}
+          {d.gitops_commit_sha && (
+            <>
+              {" · "}
+              <a href={d.gitops_commit_url ?? undefined} target="_blank" rel="noreferrer" className="hover:text-foreground">
+                deployed by GitOps commit <span className="font-mono">{d.gitops_commit_sha.slice(0, 7)}</span>
+              </a>
+              {d.deploy_started_at && d.finished_at && <> (rollout {formatDuration(d.deploy_started_at, d.finished_at)})</>}
+            </>
+          )}
         </div>
         {d.error && <p className="mt-1 text-xs text-destructive">{d.error}</p>}
       </TableCell>

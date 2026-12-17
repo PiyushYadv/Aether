@@ -1,0 +1,48 @@
+# Aether's identity in the cluster: read-only. It can see Deployments, ReplicaSets, Pods,
+# their logs and Events. It cannot create, change or delete anything, and cannot read Secrets.
+# Only Argo CD changes the cluster.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: aether-system
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: aether-reader
+  namespace: aether-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: aether-reader
+rules:
+  - apiGroups: ["apps"]
+    resources: ["deployments", "replicasets"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["pods", "pods/log", "events"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: aether-reader
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: aether-reader
+subjects:
+  - kind: ServiceAccount
+    name: aether-reader
+    namespace: aether-system
+---
+# A token for the service account. Delete this Secret to revoke it.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: aether-reader-token
+  namespace: aether-system
+  annotations:
+    kubernetes.io/service-account.name: aether-reader
+type: kubernetes.io/service-account-token

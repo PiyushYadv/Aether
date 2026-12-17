@@ -1,0 +1,40 @@
+# One Argo CD Application per folder apps/<namespace>/ in the GitOps repo. Aether creates a
+# folder (with values.yaml) on a project's first deploy; Argo CD notices it and starts syncing.
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: aether-apps
+  namespace: argocd
+spec:
+  goTemplate: true
+  goTemplateOptions: ["missingkey=error"]
+  generators:
+    - git:
+        repoURL: __GITOPS_REPO_URL__
+        revision: main
+        requeueAfterSeconds: 30
+        directories:
+          - path: apps/*
+  template:
+    metadata:
+      name: "{{ .path.basename }}"
+      labels:
+        app.kubernetes.io/managed-by: aether
+    spec:
+      project: aether
+      source:
+        repoURL: __GITOPS_REPO_URL__
+        targetRevision: main
+        path: charts/app
+        helm:
+          valueFiles:
+            - "../../{{ .path.path }}/values.yaml"
+      destination:
+        server: https://kubernetes.default.svc
+        namespace: "{{ .path.basename }}"
+      syncPolicy:
+        automated:
+          prune: true
+          selfHeal: true
+        syncOptions:
+          - CreateNamespace=true

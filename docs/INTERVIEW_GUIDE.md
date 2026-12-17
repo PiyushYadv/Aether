@@ -11,8 +11,7 @@ tag into a GitOps repository, and Argo CD deploys it to Kubernetes. Aether watch
 keeps deployment history, shows logs and Prometheus metrics, and rolls back by writing an older tag
 to Git. The backend is Go with PostgreSQL, the dashboard is Next.js."
 
-Be honest about status: today sign-in, projects and the CI half (builds tracked as deployments)
-are done (S1–S2); say which later steps are finished at the time of the interview.
+Be honest about status: today sign-in, projects, CI and CD to a local cluster are done (S1–S3); say which later steps are finished at the time of the interview.
 
 ## S1: the foundation
 
@@ -108,7 +107,68 @@ poll twice, or on two servers, gives the same result.
 | How does Aether call GitHub as the user? | With the user's OAuth token, stored AES-GCM encrypted. It expires after 8 hours; Aether refreshes it under a row lock because refresh tokens are single-use. |
 | What does `distroless` mean? | An image with only the app and its runtime files: no shell, no package manager, so less to attack and smaller to pull. |
 
-## S3–S5
+## S3: CD with GitOps
 
-Added as each step is built: Kubernetes Deployments/Services/probes/rolling updates, GitOps and
-Argo CD, RBAC, Prometheus and PromQL, Grafana.
+### What to explain
+
+**Kubernetes objects in the chart.** A **Deployment** says "run N copies (pods) of this image";
+Kubernetes keeps that true, restarting crashed pods. It does this through a **ReplicaSet** per
+version. A **Service** gives the pods one stable address and load-balances across the ready ones.
+A **namespace** is a folder for objects; each Aether project gets its own.
+
+**Probes.** The **readiness** probe (GET the health path every 5 s) decides whether a pod gets
+traffic. The **liveness** probe restarts a pod whose health check keeps failing. They are
+different questions: "can you serve right now?" vs "are you stuck?".
+
+**Rolling update.** On a new image, Kubernetes starts one new pod (`maxSurge: 1`), waits until it
+is ready, then stops an old one; `maxUnavailable: 0` means it never removes an old pod first. If
+the new pods never get ready, the old ones keep serving. After `progressDeadlineSeconds` (120 s)
+Kubernetes marks the rollout as failed (`ProgressDeadlineExceeded`).
+
+**GitOps.** The desired state (which image each app runs) lives in a Git repository. A controller
+in the cluster (**Argo CD**) keeps comparing the cluster with Git and applies the difference
+(`selfHeal` also undoes manual changes). Deploying = making a commit; Git history = deployment
+history; rollback = committing an older tag. Aether never runs `kubectl apply`.
+
+**ApplicationSet and AppProject.** The ApplicationSet creates one Argo CD Application per
+`apps/<namespace>/` folder, so adding a project needs no cluster change. The AppProject is the
+guard rail: apps may only use the GitOps repo, only go into `aether-*` namespaces, and only create
+Deployments and Services.
+
+**RBAC.** Aether has a ServiceAccount with a ClusterRole allowing only `get/list/watch` on
+Deployments, ReplicaSets, Pods, pod logs and Events. It calls the Kubernetes REST API with that
+token. If Aether were compromised, the attacker could look but not change anything or read Secrets.
+
+**How Aether knows it worked.** Every 5 s it reads the Deployment: is the new image in the spec,
+has the controller seen it (`observedGeneration`), are all replicas updated and available with no
+old pods left → healthy. Kubernetes' own failure condition, or a 10-minute timeout → failed, with
+the reason taken from the pods (image pull error, crash loop, health check).
+
+### Stories from the live check (true, and good to tell)
+
+1. **The image was built for the wrong CPU.** GitHub's runners are amd64; Kind on an M-series Mac
+   is arm64. The pod failed with "no match for platform in manifest". Fix: build both
+   (`platforms: linux/amd64,linux/arm64`), and in the Dockerfile cross-compile Go on the runner's
+   own CPU (`FROM --platform=$BUILDPLATFORM`, `GOARCH=$TARGETARCH`) instead of emulating.
+2. **The security setting worked.** The chart requires `runAsNonRoot`. The Dockerfile said
+   `USER nonroot`, a name, which Kubernetes can't verify, so it refused to start the container.
+   Fix: `USER 65532:65532`. `docker run` doesn't check this, which is why it passed locally.
+3. **Measure before guessing.** The first healthy rollout took 128 s. Timestamps showed 119 s was
+   Argo CD noticing the commit (30 s poll + up to 60 s random jitter), 7 s was Kubernetes. Turning
+   the jitter off was the fix (a webhook from GitHub to Argo CD would remove the wait entirely).
+
+### Likely questions
+
+| Question | Points to make |
+|---|---|
+| Why GitOps instead of `kubectl apply` from Aether? | Aether then needs no write access to the cluster; Git is an audit trail; Argo CD repairs drift; rollback is a commit. |
+| What happens if a deploy is bad? | New pods never become ready, old pods keep serving (`maxUnavailable: 0`), Kubernetes reports the deadline, Aether marks it failed with the reason. |
+| Readiness vs liveness? | Readiness: send traffic or not. Liveness: restart or not. |
+| How do two quick pushes deploy? | One rollout per project at a time (a unique index in Postgres). The newer build waits, then deploys; a build older than what's deployed is never deployed over it. |
+| How does Aether talk to Kubernetes? | HTTPS to the API server with a ServiceAccount token, trusting only the cluster's CA. Read-only RBAC. |
+| Why is the GitOps repo public? | It contains no secrets (image names, ports, sizes), and Argo CD then needs no Git credentials in the cluster. |
+| Why Kind? | A real Kubernetes API in Docker, free, same manifests as EKS. |
+
+## S4–S5
+
+Added as each step is built: pod logs and rollback, Prometheus and PromQL, Grafana.
