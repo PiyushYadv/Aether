@@ -5,16 +5,34 @@ Docker image; Aether writes the new image tag to a GitOps repository; Argo CD de
 Kubernetes; Prometheus and Grafana watch it. The Aether dashboard shows deployment history, health,
 logs and metrics, and rolls back with one click.
 
-> **Status: steps S1–S3 of 7 done.** Push to GitHub → tests and image build in GitHub Actions →
-> Aether commits the image tag to a GitOps repo → Argo CD rolls it out to a local Kind cluster →
-> Aether reports healthy or failed with the reason. The dashboard shows pods and their live logs,
-> and rolls back to any earlier healthy version. Prometheus measures CPU, memory and restarts; the
-> dashboard charts them and Grafana has a dashboard too. Checked live end to end. Terraform for
-> an optional AWS EKS setup is written and checked offline, not applied ([cost](docs/CLOUD.md)). Exactly what is done, and how each part was
-> verified: [docs/IMPLEMENTATION_PROGRESS.md](docs/IMPLEMENTATION_PROGRESS.md).
+> **Status: all 7 steps done** (2026-12-17). Everything runs free on a laptop with Kind and was
+> checked live end to end with a real GitHub repository. Terraform for an optional AWS EKS setup is
+> written and tested offline, **not applied** ([cost and steps](docs/CLOUD.md)). What is done and
+> how each part was verified: [docs/IMPLEMENTATION_PROGRESS.md](docs/IMPLEMENTATION_PROGRESS.md).
 >
 > This is the simplified version of a larger design, which is saved in
 > [docs/archive/](docs/archive/README.md) and on the `full-version` branch.
+
+![Aether project page: pods, resource charts and deployment history](docs/screenshots/project.png)
+
+## What it does
+
+- **CI:** generates a GitHub Actions workflow (test → build → push `ghcr.io/<repo>:<sha>`, amd64 +
+  arm64). A failed test never produces an image.
+- **CD with GitOps:** after a successful build, Aether commits the image tag to the GitOps repo;
+  Argo CD applies a shared Helm chart. Aether watches the rollout and marks it healthy, or failed
+  with Kubernetes' reason ("can't pull the image… is the package public?").
+- **Operate:** live pod status, real pod logs (including before the last restart), and rollback to
+  any earlier healthy version: a Git commit, no rebuild, no `kubectl`.
+- **Monitor:** CPU, memory and restart charts from Prometheus, and a Grafana dashboard.
+- **Safe by default:** GitHub tokens encrypted at rest, hashed sessions, ownership checks on every
+  project, read-only cluster access, one rollout per project at a time.
+
+| Deployment history with real failures | Rollback is a Git commit |
+|---|---|
+| ![Deployments](docs/screenshots/deployments.png) | ![Rollback confirmation](docs/screenshots/rollback.png) |
+| **Resource use from Prometheus** | **Grafana dashboard** |
+| ![Metrics](docs/screenshots/metrics.png) | ![Grafana](docs/screenshots/grafana.png) |
 
 ## How it works
 
@@ -31,17 +49,34 @@ flowchart LR
 ```
 
 Aether never runs your code (GitHub Actions does) and never changes the cluster itself (Argo CD
-does). Details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+does). Details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) ·
+[deployment flow](docs/DEPLOYMENT_FLOW.md).
+
+## Measured, not estimated
+
+From the live checks on 2026-12-17 (Kind on an Apple Silicon Mac, `PiyushYadv/hello-go`):
+
+| What | Result |
+|---|---|
+| Push → healthy (`5eff5c6`) | 2 m 45 s: build ~110 s (tests + two-platform image), 12 s until Aether's next poll, rollout 43 s |
+| Rollback from the dashboard | healthy after 51 s; the app answered with the old version |
+| Broken test pushed | failed after 24 s; no image built, nothing deployed |
+| 17,400 requests in 90 s | CPU peaked at 177m (Prometheus' own max: 176.7m), memory 15–16 MiB |
+| Monitoring cost in the cluster | Prometheus up to 393 MiB, Grafana ~255 MiB |
+| Tests | 35 Go integration tests (real PostgreSQL) + 9 unit-test packages, 36 frontend tests, 3 Terraform tests |
+
+The table in [IMPLEMENTATION_PROGRESS.md](docs/IMPLEMENTATION_PROGRESS.md) links each number to
+the check that produced it. A 2-minute walkthrough: [docs/DEMO.md](docs/DEMO.md).
 
 ## Stack
 
 Go 1.26 (chi, pgx, sqlc, slog) · PostgreSQL 17 · Next.js 16, TypeScript, Tailwind 4, shadcn/ui,
-TanStack Query · Docker Compose · GitHub Actions. Coming in later steps: Kind, Helm, Argo CD,
-Prometheus, Grafana, optional Terraform/EKS.
+TanStack Query · Docker Compose · GitHub Actions · Kind, Helm, Argo CD · Prometheus, Grafana ·
+Terraform (AWS EKS, optional).
 
 ## Run it locally
 
-Requirements: Docker, Go 1.25+, Node 22+ with pnpm, `openssl`.
+Requirements: Docker, Go 1.26+, Node 22+ with pnpm, `openssl`.
 
 ```bash
 make env          # creates .env with a fresh encryption key
@@ -112,16 +147,20 @@ make test-backend   # Go unit + integration tests (needs `make up`)
 make test-web       # Vitest component tests
 ```
 
+```bash
+make tf-check       # Terraform fmt, validate, tflint and a mocked plan (no AWS account)
+```
+
 Integration tests run the real HTTP stack against real PostgreSQL: sign-in (OAuth state, PKCE,
 encrypted state cookie), sessions, project ownership (another user's project is a 404), input
-validation, CSRF, rate limits, OpenAPI/router drift, and turning GitHub Actions runs into
-deployments (against a fake GitHub API server).
+validation, CSRF, rate limits, OpenAPI/router drift, builds becoming deployments (fake GitHub API),
+rollouts, rollback rules, pod logs and metrics scoping (fake cluster and Prometheus).
 
 ## Try the build pipeline
 
 See [examples/hello-go](examples/hello-go/README.md): push the example app to a repository of
 your own, commit the workflow Aether generates, and watch builds appear. This needs GitHub sign-in
-(below), because Aether reads workflow runs with your GitHub token.
+(above), because Aether reads workflow runs with your GitHub token.
 
 ## Repository layout
 
@@ -129,13 +168,16 @@ your own, commit the workflow Aether generates, and watch builds appear. This ne
 apps/web/              Next.js dashboard
 backend/
   cmd/{api,migrate}    the API server (one binary) and a migration CLI
-  internal/            auth, github, projects, deployments (status rules), database (+ sqlc output),
+  internal/            auth, github, projects, deployments (status rules, sync, deploy, rollout,
+                       rollback, pods, metrics), kube, metrics, database (+ sqlc output),
                        platform/{crypto,httpx,logging,ratelimit}, server (routing)
   migrations/          SQL migrations (embedded in the binary)
   api/openapi.yaml     API contract
   tests/               integration tests
 examples/hello-go/      demo app: Go service, tests, Dockerfile
-infrastructure/        Kind config, Argo CD setup, the app Helm chart, Aether's read-only RBAC
+infrastructure/        Kind config, Argo CD setup, the app Helm chart, Aether's read-only RBAC,
+                       monitoring (Prometheus/Grafana values, dashboard), terraform/aws (optional EKS)
+scripts/               cluster-up, gitops-init, monitoring-up, terraform (Docker wrapper)
 docs/                  plan, architecture, security, API, database, interview guide, progress
 ```
 
@@ -151,5 +193,6 @@ docs/                  plan, architecture, security, API, database, interview gu
 | [Security](docs/SECURITY.md) | Threats, controls and the tests proving them |
 | [Cloud (optional)](docs/CLOUD.md) | Terraform for AWS EKS, cost estimate, apply and tear down |
 | [Trade-offs](docs/TRADE_OFFS.md) | What was chosen and when the alternative wins |
+| [Demo script](docs/DEMO.md) | A 2-minute walkthrough, and what to show live |
 | [Interview guide](docs/INTERVIEW_GUIDE.md) | How to explain each part, and likely questions |
 | [Progress](docs/IMPLEMENTATION_PROGRESS.md) | What is done and how it was verified |

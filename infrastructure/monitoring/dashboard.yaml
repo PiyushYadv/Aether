@@ -151,8 +151,10 @@ data:
               "min": 0,
               "custom": {
                 "lineWidth": 2,
-                "fillOpacity": 0
-              }
+                "fillOpacity": 0,
+                "axisSoftMax": 1
+              },
+              "decimals": 0
             },
             "overrides": []
           },
@@ -194,8 +196,10 @@ data:
               "min": 0,
               "custom": {
                 "lineWidth": 2,
-                "fillOpacity": 0
-              }
+                "fillOpacity": 0,
+                "axisSoftMax": 1
+              },
+              "decimals": 0
             },
             "overrides": []
           },

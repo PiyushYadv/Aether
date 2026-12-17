@@ -1,6 +1,6 @@
 # Architecture
 
-What exists today (steps S1–S6) is marked ✅; parts from later steps are marked with their step.
+Everything shown here is built and marked ✅ (the AWS setup in [CLOUD.md](CLOUD.md) is written but not applied).
 
 ## Components
 

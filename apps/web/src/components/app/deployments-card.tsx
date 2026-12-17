@@ -201,17 +201,19 @@ function DeploymentRow({ d, repo, live, onRollBack }: { d: Deployment; repo: str
         {d.started_at ? formatRelative(d.started_at) : "Queued"}
       </TableCell>
       <TableCell className="text-sm tabular-nums">{d.started_at && end ? formatDuration(d.started_at, end) : "–"}</TableCell>
-      <TableCell className="space-y-1 text-right">
-        {onRollBack && (
-          <Button variant="outline" size="sm" onClick={onRollBack}>
-            <Undo2 /> Roll back
-          </Button>
-        )}
-        {d.workflow_run_url && (
-          <a href={d.workflow_run_url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
-            Logs <ExternalLink className="size-3" />
-          </a>
-        )}
+      <TableCell>
+        <div className="flex flex-col items-end gap-1.5">
+          {onRollBack && (
+            <Button variant="outline" size="sm" onClick={onRollBack}>
+              <Undo2 /> Roll back
+            </Button>
+          )}
+          {d.workflow_run_url && (
+            <a href={d.workflow_run_url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
+              Build logs <ExternalLink className="size-3" />
+            </a>
+          )}
+        </div>
       </TableCell>
     </TableRow>
   );

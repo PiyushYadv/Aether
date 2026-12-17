@@ -12,7 +12,23 @@ Plan: [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md). The larger original desi
 | S4. Operate (pod status, logs, rollback) | ✅ 2026-12-17, verified live |
 | S5. Monitor (Prometheus, Grafana) | ✅ 2026-12-17, verified live |
 | S6. Cloud with Terraform (optional, approval required) | ✅ 2026-12-17, written and checked offline; **not applied** (owner's decision: no paid resources) |
-| S7. Polish | 🔜 next |
+| S7. Polish (README, screenshots, demo script, review) | ✅ 2026-12-17 |
+
+## S7. Polish ✅
+
+| Item | Status | Verified by |
+|---|---|---|
+| README rewritten for the finished project: what it does, screenshots, measured numbers (each from a live check below), stack, run steps | ✅ | review against this file |
+| Real screenshots (`docs/screenshots/`) of the running app and Grafana, taken with headless Chrome against local data | ✅ | images reviewed; the rollback dialog was opened and closed, never confirmed |
+| 2-minute demo script with recovery steps ([DEMO.md](DEMO.md)) | ✅ | written against the live app |
+| Outdated status text removed from all docs | ✅ | search for old step ranges and "later step" |
+| UI fix found in the screenshots: "Roll back" and the build-logs link touched; now stacked, link renamed "Build logs" (pod logs are a different thing) | ✅ | `deployments-card.test.tsx`; screenshot |
+| Grafana fix found in the screenshots: count panels (restarts, ready replicas) had a 0–100 axis with decimals | ✅ | screenshot |
+| Secret scan of the whole Git history | ✅ | gitleaks 8.30.0: 8 commits, no leaks |
+| Dependency vulnerabilities | ✅ | `govulncheck` found 20 reachable Go standard-library issues in Go 1.26.5; toolchain and Docker images pinned to Go 1.26.12, now "No vulnerabilities found" (backend and example). `pnpm audit --prod`: none |
+
+The example app's Dockerfile now uses Go 1.26.12 (was 1.24, which no longer gets fixes). The
+copy in the `PiyushYadv/hello-go` repository still has the old one until it is pushed there.
 
 ## S6. Cloud with Terraform ✅ (not applied)
 
@@ -155,7 +171,7 @@ environments per project, encrypted variables, the audit log, the Asynq worker a
 |---|---|---|
 | One Go binary + PostgreSQL; Docker Compose with 3 containers (postgres, api, web) | ✅ | `docker compose --profile app up --build --wait`: all healthy; `/readyz` → `{"postgres":"ok"}` |
 | Schema: users, github_tokens, sessions, projects (one migration) | ✅ | `TestMigrationsAreIdempotent`; CI checks `sqlc diff` |
-| GitHub sign-in with `state` + PKCE, state kept in an AES-GCM encrypted HttpOnly cookie (no Redis) | ✅ code, ⚠️ not yet run against real GitHub | `TestGitHubOAuthFlow` (fake GitHub that checks PKCE; login CSRF and replay rejected), `TestOAuthStateCookieIsEncryptedAndTamperProof`, `TestOAuthClient`. A live check needs your GitHub App credentials. |
+| GitHub sign-in with `state` + PKCE, state kept in an AES-GCM encrypted HttpOnly cookie (no Redis) | ✅ code; run against real GitHub in S2 | `TestGitHubOAuthFlow` (fake GitHub that checks PKCE; login CSRF and replay rejected), `TestOAuthStateCookieIsEncryptedAndTamperProof`, `TestOAuthClient`. A live check needs your GitHub App credentials. |
 | GitHub token encrypted at rest | ✅ | `TestGitHubOAuthFlow` checks the stored bytes contain no `ghu_` token |
 | Development login (guarded) | ✅ | `TestDevLogin`; browser |
 | Server-side sessions, logout, sliding expiry, hourly cleanup loop | ✅ | `TestSessionCookieIsHardenedAndStoredHashed`, `TestLogoutRevokesSession`, `TestExpiredSessionCleanup`; API log shows `expired sessions removed` at start-up |

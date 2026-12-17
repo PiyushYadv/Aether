@@ -11,7 +11,9 @@ tag into a GitOps repository, and Argo CD deploys it to Kubernetes. Aether watch
 keeps deployment history, shows logs and Prometheus metrics, and rolls back by writing an older tag
 to Git. The backend is Go with PostgreSQL, the dashboard is Next.js."
 
-Be honest about status: today sign-in, projects, CI, CD to a local cluster, logs, rollback and metrics are done (S1–S5), and EKS Terraform is written and tested offline but not applied (S6); say which later steps are finished at the time of the interview.
+Be honest about status: everything runs on a local Kind cluster and was checked live with a real
+GitHub repository; the EKS Terraform is written and tested offline but was never applied (it
+costs money). A 2-minute walkthrough is in [DEMO.md](DEMO.md).
 
 ## S1: the foundation
 

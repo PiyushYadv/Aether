@@ -1,6 +1,6 @@
 # Deployment Flow
 
-> **Built so far (S1–S4):** everything on this page. Verified live on 2026-12-17 with
+> **Status:** everything on this page is built. Verified live on 2026-12-17 with
 > `PiyushYadv/hello-go` on a local Kind cluster.
 
 ## From push to running pods

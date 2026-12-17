@@ -51,7 +51,7 @@ describe("DeploymentsCard", () => {
     const built = within(rows[1]);
     expect(built.getByText("Built")).toBeInTheDocument();
     expect(built.getByText("1m 35s")).toBeInTheDocument();
-    expect(built.getByRole("link", { name: /Logs/ })).toHaveAttribute("href", base.workflow_run_url);
+    expect(built.getByRole("link", { name: /Build logs/ })).toHaveAttribute("href", base.workflow_run_url);
   });
 
   it("explains why builds can't be read and what to do when there are none", () => {

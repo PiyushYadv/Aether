@@ -1,7 +1,7 @@
 # Stage 1: compile. Has the Go toolchain (~300 MB), used only to build.
 # It runs on the build machine's own CPU ($BUILDPLATFORM) and cross-compiles for the
 # target CPU, so building the arm64 image on an amd64 runner needs no slow emulation.
-FROM --platform=$BUILDPLATFORM golang:1.24-alpine AS build
+FROM --platform=$BUILDPLATFORM golang:1.26.12-alpine AS build
 WORKDIR /src
 COPY go.mod ./
 RUN go mod download
