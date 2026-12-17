@@ -45,9 +45,7 @@ The machine-readable contract is [`backend/api/openapi.yaml`](../backend/api/ope
 | POST | `/projects/{id}/deployments/{deploymentID}/rollback` | 201 with the new `rollback` deployment. 409 (rollout running, already running, deploying off), 422 (never healthy), 502 (GitHub refused the commit). 10/min per user. |
 | GET | `/projects/{id}/status` | `{cluster: connected\|not_configured\|unreachable, message, namespace, deployment, pods}`, read live from Kubernetes |
 | GET | `/projects/{id}/pods/{pod}/logs?tail=200&previous=false` | `{pod, previous, tail, logs, fetched_at}`; only pods of this project's app |
-
-Routes for later steps (metrics) are listed in
-[IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md#6-api-all-under-apiv1-json-session-cookie).
+| GET | `/projects/{id}/metrics?range=15m\|1h\|6h\|24h` | `{prometheus: connected\|not_configured\|unreachable, message, range, step_seconds, start, end, cpu_millicores, memory_mib, restarts, cpu_request_millicores, memory_limit_mib}`. Points are `{t, v}` (Unix seconds); missing steps are missing, not 0. About 120 points, step ≥ 15 s. |
 
 Example:
 

@@ -11,18 +11,20 @@ import (
 	"aether/internal/database"
 	"aether/internal/database/db"
 	"aether/internal/kube"
+	"aether/internal/metrics"
 	"aether/internal/platform/httpx"
 	"aether/internal/projects"
 )
 
 type Handler struct {
-	store  *database.Store
-	syncer *Syncer
-	kube   kube.Reader // nil when Aether has no access to a cluster
+	store   *database.Store
+	syncer  *Syncer
+	kube    kube.Reader     // nil when Aether has no access to a cluster
+	metrics metrics.Querier // nil without Prometheus
 }
 
-func NewHandler(store *database.Store, syncer *Syncer, k kube.Reader) *Handler {
-	return &Handler{store: store, syncer: syncer, kube: k}
+func NewHandler(store *database.Store, syncer *Syncer, k kube.Reader, m metrics.Querier) *Handler {
+	return &Handler{store: store, syncer: syncer, kube: k, metrics: m}
 }
 
 type deploymentDTO struct {

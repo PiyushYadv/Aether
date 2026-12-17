@@ -128,3 +128,26 @@ export interface PodLogs {
   logs: string;
   fetched_at: string;
 }
+
+export type MetricRange = "15m" | "1h" | "6h" | "24h";
+
+/** One sample: Unix seconds and a value. */
+export interface MetricPoint {
+  t: number;
+  v: number;
+}
+
+/** GET /projects/{id}/metrics: from Prometheus. Steps with no data are missing, not zero. */
+export interface AppMetrics {
+  prometheus: "connected" | "not_configured" | "unreachable";
+  message?: string;
+  range: MetricRange;
+  step_seconds: number;
+  start: number;
+  end: number;
+  cpu_millicores: MetricPoint[];
+  memory_mib: MetricPoint[];
+  restarts: MetricPoint[];
+  cpu_request_millicores: number | null;
+  memory_limit_mib: number | null;
+}

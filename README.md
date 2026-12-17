@@ -8,7 +8,8 @@ logs and metrics, and rolls back with one click.
 > **Status: steps S1–S3 of 7 done.** Push to GitHub → tests and image build in GitHub Actions →
 > Aether commits the image tag to a GitOps repo → Argo CD rolls it out to a local Kind cluster →
 > Aether reports healthy or failed with the reason. The dashboard shows pods and their live logs,
-> and rolls back to any earlier healthy version. Checked live end to end; metrics arrive in S5. Exactly what is done, and how each part was
+> and rolls back to any earlier healthy version. Prometheus measures CPU, memory and restarts; the
+> dashboard charts them and Grafana has a dashboard too. Checked live end to end. Exactly what is done, and how each part was
 > verified: [docs/IMPLEMENTATION_PROGRESS.md](docs/IMPLEMENTATION_PROGRESS.md).
 >
 > This is the simplified version of a larger design, which is saved in
@@ -92,6 +93,13 @@ memory.
 Every successful build is now deployed. `make argocd-ui` opens Argo CD on
 http://localhost:8081; `make app-forward NS=<namespace>` opens an app on http://localhost:8082.
 `make cluster-down` deletes the cluster.
+
+### Metrics (optional)
+
+`make monitoring-up` installs Prometheus and Grafana into the cluster (needs about 1 GB more
+memory for Docker). The project page then shows CPU, memory and restart charts. `make grafana-ui`
+opens Grafana on http://localhost:3001 with the "Aether apps" dashboard; the password is random
+and printed by that command.
 
 ## Tests
 

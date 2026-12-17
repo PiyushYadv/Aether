@@ -42,6 +42,7 @@ type env struct {
 	syncer *deployments.Syncer // the same syncer the background loop uses
 	store  *database.Store
 	kube   *fakeCluster // what the API handlers see as the cluster
+	prom   *fakeProm
 }
 
 func setup(t *testing.T, gh github.OAuth) *env { t.Helper(); return setupWith(t, gh, true) }
@@ -80,13 +81,14 @@ func setupWith(t *testing.T, gh github.OAuth, withCluster bool) *env {
 	syncer := deployments.NewSyncer(store, auth.NewTokens(store, cipher, gh), github.NewActionsClient(actions.url()), logger)
 	cluster := newFakeCluster()
 	deps := server.Deps{Config: cfg, Store: store, Cipher: cipher, GitHub: gh, Syncer: syncer, Logger: logger}
+	prom := &fakeProm{}
 	if withCluster {
-		deps.Kube = cluster
+		deps.Kube, deps.Metrics = cluster, prom
 	}
 	h := server.New(deps)
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
-	return &env{router: h, t: t, srv: srv, pool: pool, cipher: cipher, gh: actions, syncer: syncer, store: store, kube: cluster}
+	return &env{router: h, t: t, srv: srv, pool: pool, cipher: cipher, gh: actions, syncer: syncer, store: store, kube: cluster, prom: prom}
 }
 
 // client is one browser: its own cookie jar, no automatic redirects.

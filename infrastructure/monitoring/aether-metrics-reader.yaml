@@ -1,0 +1,28 @@
+# Lets Aether read metrics: GET requests to Prometheus through the Kubernetes API's service
+# proxy, and nothing else. Scoped to one Service in one namespace (resourceNames), and "get"
+# only, so Aether can call Prometheus' read-only query API but not its POST endpoints.
+# Aether builds every PromQL query itself; users never send PromQL.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: aether-metrics-reader
+  namespace: monitoring
+rules:
+  - apiGroups: [""]
+    resources: ["services/proxy"]
+    resourceNames: ["kps-prometheus:http-web"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: aether-metrics-reader
+  namespace: monitoring
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: aether-metrics-reader
+subjects:
+  - kind: ServiceAccount
+    name: aether-reader
+    namespace: aether-system

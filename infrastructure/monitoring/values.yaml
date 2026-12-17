@@ -1,0 +1,76 @@
+# kube-prometheus-stack for the local Kind cluster (S5). Small on purpose: Prometheus,
+# kube-state-metrics, the Prometheus operator and Grafana. Installed by scripts/monitoring-up.sh.
+#
+# Where the numbers come from:
+#   CPU and memory per container: cAdvisor, built into each node's kubelet (scraped by Prometheus)
+#   restarts, desired/ready replicas: kube-state-metrics (turns Kubernetes objects into metrics)
+
+# Short, predictable names: Prometheus is the Service "kps-prometheus" (port "http-web", 9090).
+fullnameOverride: kps
+
+# No alerting in this step: no Alertmanager and none of the ~100 default alert/recording rules.
+alertmanager:
+  enabled: false
+defaultRules:
+  create: false
+
+# Kind runs these inside one Docker container where Prometheus can't scrape them; they would
+# show as permanently "down" targets. node-exporter needs host mounts Docker Desktop doesn't give.
+kubeEtcd:
+  enabled: false
+kubeControllerManager:
+  enabled: false
+kubeScheduler:
+  enabled: false
+kubeProxy:
+  enabled: false
+nodeExporter:
+  enabled: false
+
+prometheus:
+  prometheusSpec:
+    scrapeInterval: 15s
+    evaluationInterval: 15s
+    retention: 2d
+    retentionSize: 1GB
+    resources:
+      requests: { cpu: 100m, memory: 400Mi }
+      limits: { memory: 800Mi }
+
+prometheusOperator:
+  resources:
+    requests: { cpu: 20m, memory: 64Mi }
+    limits: { memory: 128Mi }
+
+kube-state-metrics:
+  resources:
+    requests: { cpu: 10m, memory: 32Mi }
+    limits: { memory: 96Mi }
+
+grafana:
+  # The stock dashboards rely on node-exporter and alert rules turned off above; ship only
+  # Aether's own dashboard (infrastructure/monitoring/dashboard.yaml).
+  defaultDashboardsEnabled: false
+  # The admin password is random, created by monitoring-up.sh in this Secret (never in Git).
+  admin:
+    existingSecret: grafana-admin
+    userKey: admin-user
+    passwordKey: admin-password
+  # Measured: ~255 MiB while it builds its search index at start (256Mi got it OOM-killed).
+  resources:
+    requests: { cpu: 20m, memory: 192Mi }
+    limits: { memory: 512Mi }
+  # Don't phone home from a local cluster.
+  grafana.ini:
+    analytics:
+      reporting_enabled: false
+      check_for_updates: false
+      check_for_plugin_updates: false
+  sidecar:
+    datasources:
+      alertmanager:
+        enabled: false # no Alertmanager in this step
+    dashboards:
+      enabled: true
+      label: grafana_dashboard
+      searchNamespace: monitoring

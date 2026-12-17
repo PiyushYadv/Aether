@@ -11,7 +11,7 @@ tag into a GitOps repository, and Argo CD deploys it to Kubernetes. Aether watch
 keeps deployment history, shows logs and Prometheus metrics, and rolls back by writing an older tag
 to Git. The backend is Go with PostgreSQL, the dashboard is Next.js."
 
-Be honest about status: today sign-in, projects, CI, CD to a local cluster, logs and rollback are done (S1–S4); say which later steps are finished at the time of the interview.
+Be honest about status: today sign-in, projects, CI, CD to a local cluster, logs, rollback and metrics are done (S1–S5); say which later steps are finished at the time of the interview.
 
 ## S1: the foundation
 
@@ -207,6 +207,50 @@ progress as a backstop.
 | Can a user read another app's logs? | No: the project owner check (404 otherwise), and the pod must belong to the project's app in its namespace. Aether's role can read logs but never Secrets or write anything. |
 | What is an advisory lock? | A named lock in Postgres that the app chooses to take; `_xact_` releases it at commit or rollback, so it can't leak. |
 
-## S5
+## S5: Monitor
 
-Added when it is built: Prometheus scraping, PromQL basics, Grafana.
+### What to explain
+
+**Pull, not push.** Prometheus asks each target for `/metrics` every 15 s (a "scrape") and stores
+the numbers as time series: a metric name, labels (`namespace`, `pod`, `container`) and
+timestamped values. The app sends nothing.
+
+**Where the numbers come from.** CPU and memory: cAdvisor, built into the kubelet on every node,
+measures every container. Restarts and replica counts: kube-state-metrics reads Kubernetes objects
+and exposes them as metrics. The demo app needs no code for any of this.
+
+**Counters vs gauges.** `container_cpu_usage_seconds_total` only goes up (CPU seconds used so far):
+`rate(...[1m])` turns it into "cores used right now". Memory working set is a gauge: read it as is.
+Working set is what the OOM killer compares with the limit, so that's what the chart shows.
+
+**The queries Aether runs** (namespace filled in by Aether, never by the user):
+
+```promql
+max(rate(container_cpu_usage_seconds_total{namespace="…", container="app"}[1m]))   # busiest pod's CPU
+max(container_memory_working_set_bytes{namespace="…", container="app"})            # busiest pod's memory
+kube_pod_container_status_restarts_total{namespace="…", container="app"}          # restart counters
+```
+
+Restarts: Aether subtracts consecutive samples itself instead of `increase()`, which extrapolates
+and can show 1.33 restarts.
+
+**How Aether reaches Prometheus.** Through the Kubernetes API server's service proxy, with the
+same read-only token. RBAC allows `get` on `services/proxy` for exactly one Service. No new port,
+no new password, and POST requests are refused by RBAC.
+
+**Grafana** reads the same Prometheus. Its dashboard is a ConfigMap that a sidecar loads,
+so it lives in Git like everything else.
+
+**A real finding.** Grafana got OOM-killed at the 256 MiB limit picked up front. The metrics showed
+it needs ~255 MiB at start, so the limit went to 512 MiB: measure, then size.
+
+### Likely questions
+
+| Question | Points to make |
+|---|---|
+| `rate` vs `irate` vs `increase`? | `rate`: per-second average over the window, smooth. `irate`: last two samples, spiky. `increase`: `rate × window`, extrapolated. |
+| Why a 1-minute window? | `rate` needs at least two samples; with a 15 s scrape, 1 m has four, and longer ranges use the step. |
+| Requests vs limits? | Request: what the scheduler reserves (the CPU chart's dashed line). Memory limit: above it the container is killed (the memory chart's line). CPU over its limit is only throttled. |
+| How would you alert? | Alertmanager plus rules like "restarts in 10 m > 3" or "memory > 90 % of limit". Turned off here to keep the cluster small. |
+| Why not store metrics in Postgres? | Prometheus is built for time series (compression, retention, PromQL). Aether only reads. |
+| What does Prometheus cost? | Measured: ~400 MiB here, with 2-day retention. |

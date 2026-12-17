@@ -80,6 +80,8 @@
   --chart-3: oklch(0.8 0.14 80);
   --chart-4: oklch(0.72 0.15 320);
   --chart-5: oklch(0.68 0.19 24);
+  /* Data series (validated on --card with the dataviz palette checks: contrast, lightness, chroma). */
+  --series-1: #338ced;
   --radius: 0.625rem;
   --sidebar: oklch(0.145 0.006 255);
   --sidebar-foreground: oklch(0.88 0.005 255);

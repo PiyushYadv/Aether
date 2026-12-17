@@ -1,9 +1,9 @@
 "use client";
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api } from "./api";
-import type { AppStatus, Deployment, DeploymentList, Me, PodLogs, Project, ProjectInput, Providers, WorkflowFile } from "./types";
+import type { AppMetrics, AppStatus, Deployment, DeploymentList, Me, MetricRange, PodLogs, Project, ProjectInput, Providers, WorkflowFile } from "./types";
 
 // Query keys are hierarchical so one invalidation refreshes everything beneath it.
 export const keys = {
@@ -15,6 +15,7 @@ export const keys = {
   workflow: (id: string) => ["projects", id, "workflow"] as const,
   status: (id: string) => ["projects", id, "status"] as const,
   logs: (id: string, pod: string, previous: boolean) => ["projects", id, "logs", pod, previous] as const,
+  metrics: (id: string, range: MetricRange) => ["projects", id, "metrics", range] as const,
 };
 
 // ---- Reads -----------------------------------------------------------------------
@@ -42,6 +43,15 @@ export const useDeployments = (id: string) =>
 // Read live from Kubernetes on every request (through Aether's API), every 5 s.
 export const useAppStatus = (id: string) =>
   useQuery({ queryKey: keys.status(id), queryFn: () => api<AppStatus>(`/projects/${id}/status`), refetchInterval: 5_000 });
+
+// CPU, memory and restarts from Prometheus. It scrapes every 15 s; re-asking every 30 s is plenty.
+export const useAppMetrics = (id: string, range: MetricRange) =>
+  useQuery({
+    queryKey: keys.metrics(id, range),
+    queryFn: () => api<AppMetrics>(`/projects/${id}/metrics?range=${range}`),
+    refetchInterval: 30_000,
+    placeholderData: keepPreviousData,
+  });
 
 // The last 200 lines of a pod's log. With follow on, re-read every 5 s: each refresh is a
 // real request to Kubernetes, never generated text.

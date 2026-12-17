@@ -40,6 +40,9 @@ Basic, explainable controls. Each one lists the test that proves it.
 | Reading logs of pods outside the project | The pod name must match Kubernetes' name rules and be in the project's own pod list (label selector in the project's namespace); other names → 404 | `TestPodStatusAndLogs` |
 | Huge log responses | `tailLines` 10–1000 and `limitBytes` 256 KiB sent to Kubernetes | `TestPodLogs` |
 | Rollback to something untested | Only to a deployment that reached `healthy`, i.e. built after passing tests and run successfully before | `TestRollback` |
+| Metrics access becoming cluster access | Aether reaches Prometheus through the API server's service proxy. RBAC: verb `get` on `services/proxy`, one `resourceName` (`kps-prometheus:http-web`), one namespace. Other Services, other ports and POST requests are refused | live: 200 for the query; 403 for Grafana's Service, another port name, a POST and Secrets |
+| PromQL injection, reading other apps' metrics | Users never send PromQL. Aether builds each query with the project's namespace from its own database; the range is one of four fixed values | `TestMetrics` (every query scoped; another user → 404 with no query sent) |
+| Grafana open to anyone | Only reachable through `kubectl port-forward`; anonymous access off; random admin password created once in a cluster Secret, never in Git or `.env`; usage reporting and update checks off | live (anonymous API call → 401) |
 | A bad version taking the app down | Rolling update with `maxUnavailable: 0` and readiness probes: old pods keep serving until new ones are ready | live check (failed rollouts left the previous pods untouched) |
 
 ## Rules for later steps (from the plan)

@@ -189,6 +189,11 @@ func (c *Client) get(ctx context.Context, path string, into any) error {
 	return json.Unmarshal(body, into)
 }
 
+// GetRaw sends one GET request to the Kubernetes API (path from the server root, with its
+// query string) and returns the body of a 200 answer, or an *APIError. Used to reach
+// Prometheus through the API server's service proxy.
+func (c *Client) GetRaw(ctx context.Context, path string) ([]byte, error) { return c.raw(ctx, path) }
+
 // raw sends one GET request and returns the body of a 200 answer.
 func (c *Client) raw(ctx context.Context, path string) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+path, nil)

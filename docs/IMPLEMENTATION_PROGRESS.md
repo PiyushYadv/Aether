@@ -10,9 +10,37 @@ Plan: [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md). The larger original desi
 | S2. CI (example app, workflow, GitHub poller, deployment history) | ✅ 2026-12-17, verified live on GitHub |
 | S3. CD with GitOps (Kind, Argo CD, Helm chart, rollout watching) | ✅ 2026-12-17, verified live |
 | S4. Operate (pod status, logs, rollback) | ✅ 2026-12-17, verified live |
-| S5. Monitor (Prometheus, Grafana) | 🔜 next |
-| S6. Cloud with Terraform (optional, approval required) | 🔜 |
+| S5. Monitor (Prometheus, Grafana) | ✅ 2026-12-17, verified live |
+| S6. Cloud with Terraform (optional, approval required) | 🔜 next |
 | S7. Polish | 🔜 |
+
+## S5. Monitor ✅
+
+| Item | Status | Verified by |
+|---|---|---|
+| kube-prometheus-stack 96.5.0 in Kind (`make monitoring-up`): Prometheus (15 s scrape, 2 days kept), kube-state-metrics, operator, Grafana. No Alertmanager, node-exporter or default rules; Kind's unscrapable control-plane targets off | ✅ | live: all pods Running; Prometheus peak 393 MiB, Grafana ~255 MiB |
+| Aether reads Prometheus through the Kubernetes API's service proxy with its read-only token; Role allows `get` on one Service's proxy only | ✅ | live: query 200; Grafana Service, another port name, POST, Secrets → 403 |
+| `GET /projects/{id}/metrics?range=15m\|1h\|6h\|24h`: busiest pod's CPU (millicores) and memory (MiB), restarts per step, CPU request and memory limit; says plainly when Prometheus is missing | ✅ | `TestMetrics`, `TestMetricsUnavailable`, unit tests in `internal/metrics`; live |
+| Restarts counted exactly from the counter's step-to-step differences (no `increase()` extrapolation) | ✅ | `TestIncreases` |
+| Dashboard "Resource use" card: three charts (plain SVG, one axis each, dashed request/limit line, crosshair tooltip), range buttons, table view with the same numbers, states for missing Prometheus / no data / stale data | ✅ | `metrics-card.test.tsx` (7); browser |
+| Grafana dashboard "Aether apps" (CPU, memory, restarts, ready replicas per pod; app picker), random admin password in a cluster Secret, no anonymous access, no usage reporting | ✅ | live: dashboard found by the API, panel query returns data, anonymous → 401 |
+
+### Live check (2026-12-17)
+
+| Step | Result |
+|---|---|
+| Idle `hello-go` (`f1822a8`) | CPU 1–2.5m, memory 5.3–5.7 MiB; request 250m and limit 256 MiB read from kube-state-metrics |
+| 17,400 requests in 90 s (16 in parallel, through `kubectl port-forward`) | CPU rose to 177m at 17:43:00 and fell back to 1.2m within a minute; memory 15–16 MiB. Prometheus' own maximum for the same window: 176.7m |
+| Range buttons, tooltip, table view | all show the same numbers |
+| Grafana | at first OOM-killed at the 256 MiB limit chosen up front (it uses ~255 MiB while building its search index); limit raised to 512 MiB after measuring, no restarts since |
+
+Not checked live: a crash-looping container in the restarts chart (unit and integration tests
+only; the demo app has no way to crash on purpose).
+
+### Test totals (last run)
+
+- Go: 9 unit-test packages + 35 integration tests against real PostgreSQL 17, all passing with `-race`.
+- Frontend: 36 tests in 6 files, all passing.
 
 ## S4. Operate ✅
 
@@ -38,10 +66,7 @@ Plan: [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md). The larger original desi
 
 Not checked live: rollback refusals (covered by integration tests) and deleting a project.
 
-### Test totals (last run)
-
-- Go: 8 unit-test packages + 33 integration tests against real PostgreSQL 17, all passing with `-race`.
-- Frontend: 29 tests in 5 files, all passing.
+At the end of S4: 33 integration tests and 29 frontend tests.
 
 ## S3. CD with GitOps ✅
 

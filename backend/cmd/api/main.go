@@ -17,6 +17,7 @@ import (
 	"aether/internal/deployments"
 	"aether/internal/github"
 	"aether/internal/kube"
+	"aether/internal/metrics"
 	"aether/internal/platform/crypto"
 	"aether/internal/platform/logging"
 	"aether/internal/server"
@@ -77,11 +78,20 @@ func run() error {
 	// access to the cluster (to see whether the rollout worked). With either missing,
 	// builds stay "built" and the dashboard says why.
 	var kubeReader kube.Reader
+	var prom metrics.Querier
 	if cfg.K8sAPIURL != "" {
 		if c, err := kube.NewClient(cfg.K8sAPIURL, cfg.K8sTokenFile, cfg.K8sCAFile); err != nil {
 			log.Warn("Kubernetes access not available: deploys disabled (run `make cluster-up`)", "err", err)
 		} else {
 			kubeReader = c
+			// Charts come from Prometheus, reached through the same API server and token.
+			if cfg.PrometheusService != "" {
+				if p, err := metrics.NewPrometheus(c, cfg.PrometheusService); err != nil {
+					log.Warn("metrics disabled", "err", err)
+				} else {
+					prom = p
+				}
+			}
 		}
 	}
 	syncer.SetGitOps(deployments.GitOps{Repo: cfg.GitOpsRepo, Branch: cfg.GitOpsBranch}, kubeReader != nil)
@@ -108,7 +118,7 @@ func run() error {
 
 	srv := &http.Server{
 		Addr:              cfg.HTTPAddr,
-		Handler:           server.New(server.Deps{Config: cfg, Store: store, Cipher: cipher, GitHub: gh, Syncer: syncer, Kube: kubeReader, Logger: log}),
+		Handler:           server.New(server.Deps{Config: cfg, Store: store, Cipher: cipher, GitHub: gh, Syncer: syncer, Kube: kubeReader, Metrics: prom, Logger: log}),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      60 * time.Second,

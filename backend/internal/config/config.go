@@ -42,10 +42,12 @@ type Config struct {
 	GitOpsRepo   string
 	GitOpsBranch string
 	// Read-only access to the cluster, for watching rollouts. Empty URL: not configured.
-	K8sAPIURL      string
-	K8sTokenFile   string
-	K8sCAFile      string
-	RolloutTimeout time.Duration
+	K8sAPIURL    string
+	K8sTokenFile string
+	K8sCAFile    string
+	// Prometheus' Service as namespace/name:port, reached through the Kubernetes API proxy.
+	PrometheusService string
+	RolloutTimeout    time.Duration
 }
 
 func (c Config) IsDevelopment() bool { return c.Env == "development" }
@@ -99,6 +101,7 @@ func Load() (Config, error) {
 	c.K8sAPIURL = os.Getenv("K8S_API_URL")
 	c.K8sTokenFile = get("K8S_TOKEN_FILE", "../.aether/k8s/token")
 	c.K8sCAFile = get("K8S_CA_FILE", "../.aether/k8s/ca.crt")
+	c.PrometheusService = get("PROMETHEUS_SERVICE", "monitoring/kps-prometheus:http-web")
 	if u, err := url.Parse(c.K8sAPIURL); c.K8sAPIURL != "" && (err != nil || u.Scheme != "https" || u.Host == "") {
 		errs = append(errs, errors.New("K8S_API_URL must be an https URL, e.g. https://127.0.0.1:6443"))
 	}

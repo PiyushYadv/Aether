@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Aether API
-  version: 0.5.0
+  version: 0.6.0
   description: |
     Aether self-service deployment platform API.
 
@@ -276,6 +276,23 @@ paths:
         "409": { $ref: "#/components/responses/Error" }
         "502": { $ref: "#/components/responses/Error" }
 
+  /projects/{projectID}/metrics:
+    parameters:
+      - { $ref: "#/components/parameters/projectID" }
+      - { name: range, in: query, schema: { type: string, enum: ["15m", "1h", "6h", "24h"], default: "1h" } }
+    get:
+      tags: [cluster]
+      summary: CPU, memory and restarts of the app, from Prometheus
+      description: |
+        Queried live (PromQL) through the Kubernetes API's service proxy. About 120 points per
+        series, never finer than the 15 s scrape interval. Steps without data are missing.
+      security: [{ session: [] }]
+      responses:
+        "200": { description: Metrics, content: { application/json: { schema: { $ref: "#/components/schemas/AppMetrics" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "502": { $ref: "#/components/responses/Error" }
+
 components:
   securitySchemes:
     session:
@@ -304,6 +321,25 @@ components:
                   request_id: { type: string }
 
   schemas:
+    MetricPoint:
+      type: object
+      properties:
+        t: { type: integer, description: Unix seconds }
+        v: { type: number }
+    AppMetrics:
+      type: object
+      properties:
+        prometheus: { type: string, enum: [connected, not_configured, unreachable] }
+        message: { type: string }
+        range: { type: string }
+        step_seconds: { type: integer }
+        start: { type: integer }
+        end: { type: integer }
+        cpu_millicores: { type: array, items: { $ref: "#/components/schemas/MetricPoint" }, description: The busiest pod's CPU use }
+        memory_mib: { type: array, items: { $ref: "#/components/schemas/MetricPoint" }, description: The busiest pod's working-set memory }
+        restarts: { type: array, items: { $ref: "#/components/schemas/MetricPoint" }, description: Container restarts in each step, all pods }
+        cpu_request_millicores: { type: number, nullable: true }
+        memory_limit_mib: { type: number, nullable: true }
     AppStatus:
       type: object
       properties:

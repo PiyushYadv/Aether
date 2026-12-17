@@ -7,6 +7,7 @@ import { toast } from "sonner";
 
 import { AppStatusCard } from "@/components/app/app-status-card";
 import { DeploymentsCard } from "@/components/app/deployments-card";
+import { MetricsCard } from "@/components/app/metrics-card";
 import { ProjectForm } from "@/components/app/project-form";
 import { ProjectHeader } from "@/components/app/project-header";
 import { ErrorState } from "@/components/app/states";
@@ -58,6 +59,8 @@ export default function ProjectPage() {
       />
 
       {p && <AppStatusCard project={p} />}
+
+      {p && <MetricsCard project={p} />}
 
       {p ? <DeploymentsCard project={p} /> : <Skeleton className="h-48" />}
 

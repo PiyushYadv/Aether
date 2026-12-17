@@ -57,6 +57,13 @@ argocd-ui: ## Argo CD UI on http://localhost:8081 (prints the admin password)
 	@echo "user: admin  password: $$(kubectl --context kind-aether -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d)"
 	kubectl --context kind-aether -n argocd port-forward svc/argocd-server 8081:80
 
+monitoring-up: ## Install Prometheus and Grafana in the Kind cluster (free, ~1 GB more memory)
+	./scripts/monitoring-up.sh
+
+grafana-ui: ## Grafana on http://localhost:3001 (prints the admin password)
+	@echo "user: admin  password: $$(kubectl --context kind-aether -n monitoring get secret grafana-admin -o jsonpath='{.data.admin-password}' | base64 -d)"
+	kubectl --context kind-aether -n monitoring port-forward svc/kps-grafana 3001:80
+
 app-forward: ## Reach a deployed app on http://localhost:8082 (NS=aether-<slug>-<id>)
 	kubectl --context kind-aether -n $(NS) port-forward svc/app 8082:80
 
@@ -64,4 +71,4 @@ chart-lint: ## Lint and render the app Helm chart
 	helm lint infrastructure/helm/app --set image.repository=ghcr.io/x/y,image.tag=abc
 	helm template t infrastructure/helm/app --namespace aether-t --set image.repository=ghcr.io/x/y,image.tag=abc > /dev/null
 
-.PHONY: cluster-up cluster-down gitops-init argocd-ui app-forward chart-lint help env up up-all down reset migrate sqlc api web test test-backend test-web lint
+.PHONY: monitoring-up grafana-ui cluster-up cluster-down gitops-init argocd-ui app-forward chart-lint help env up up-all down reset migrate sqlc api web test test-backend test-web lint

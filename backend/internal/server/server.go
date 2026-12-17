@@ -19,6 +19,7 @@ import (
 	"aether/internal/deployments"
 	"aether/internal/github"
 	"aether/internal/kube"
+	"aether/internal/metrics"
 	"aether/internal/platform/crypto"
 	"aether/internal/platform/httpx"
 	"aether/internal/platform/ratelimit"
@@ -26,13 +27,14 @@ import (
 )
 
 type Deps struct {
-	Config config.Config
-	Store  *database.Store
-	Cipher *crypto.Cipher
-	GitHub github.OAuth // nil disables GitHub sign-in
-	Syncer *deployments.Syncer
-	Kube   kube.Reader // nil without cluster access
-	Logger *slog.Logger
+	Config  config.Config
+	Store   *database.Store
+	Cipher  *crypto.Cipher
+	GitHub  github.OAuth // nil disables GitHub sign-in
+	Syncer  *deployments.Syncer
+	Kube    kube.Reader     // nil without cluster access
+	Metrics metrics.Querier // nil without Prometheus
+	Logger  *slog.Logger
 }
 
 func New(d Deps) chi.Router {
@@ -48,7 +50,7 @@ func New(d Deps) chi.Router {
 		}
 		return err
 	})
-	depH := deployments.NewHandler(d.Store, d.Syncer, d.Kube)
+	depH := deployments.NewHandler(d.Store, d.Syncer, d.Kube, d.Metrics)
 	authLimit := ratelimit.New(30, time.Minute) // per IP: slows down guessing and abuse of sign-in
 	apiLimit := ratelimit.New(600, time.Minute) // per user: generous for a dashboard
 	syncLimit := ratelimit.New(10, time.Minute) // per user: each "Check now" calls GitHub
@@ -107,6 +109,7 @@ func New(d Deps) chi.Router {
 				r.With(syncLimit.Middleware(byUser)).Post("/deployments/{deploymentID}/rollback", h(depH.Rollback))
 				r.Get("/status", h(depH.Status))
 				r.Get("/pods/{pod}/logs", h(depH.Logs))
+				r.Get("/metrics", h(depH.Metrics))
 			})
 		})
 	})
