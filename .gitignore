@@ -1,0 +1,12 @@
+.env
+*.pem
+node_modules/
+.next/
+out/
+coverage/
+backend/bin/
+*.test
+*.out
+.DS_Store
+.terraform/
+*.tfstate*
