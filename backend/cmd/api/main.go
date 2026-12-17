@@ -108,7 +108,7 @@ func run() error {
 
 	srv := &http.Server{
 		Addr:              cfg.HTTPAddr,
-		Handler:           server.New(server.Deps{Config: cfg, Store: store, Cipher: cipher, GitHub: gh, Syncer: syncer, Logger: log}),
+		Handler:           server.New(server.Deps{Config: cfg, Store: store, Cipher: cipher, GitHub: gh, Syncer: syncer, Kube: kubeReader, Logger: log}),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      60 * time.Second,

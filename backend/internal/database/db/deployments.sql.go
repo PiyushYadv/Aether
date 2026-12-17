@@ -24,7 +24,7 @@ func (q *Queries) CountDeploying(ctx context.Context, projectID uuid.UUID) (int6
 }
 
 const getDeployCandidate = `-- name: GetDeployCandidate :one
-SELECT d.id, d.project_id, d.kind, d.status, d.commit_sha, d.commit_message, d.commit_author, d.image, d.workflow_run_id, d.run_attempt, d.workflow_run_url, d.error, d.started_at, d.built_at, d.finished_at, d.created_at, d.updated_at, d.gitops_commit_sha, d.deploy_started_at FROM deployments d
+SELECT d.id, d.project_id, d.kind, d.status, d.commit_sha, d.commit_message, d.commit_author, d.image, d.workflow_run_id, d.run_attempt, d.workflow_run_url, d.error, d.started_at, d.built_at, d.finished_at, d.created_at, d.updated_at, d.gitops_commit_sha, d.deploy_started_at, d.rollback_of FROM deployments d
 WHERE d.project_id = $1 AND d.status = 'built'
   AND NOT EXISTS (
       SELECT 1 FROM deployments n
@@ -58,12 +58,13 @@ func (q *Queries) GetDeployCandidate(ctx context.Context, projectID uuid.UUID) (
 		&i.UpdatedAt,
 		&i.GitopsCommitSha,
 		&i.DeployStartedAt,
+		&i.RollbackOf,
 	)
 	return i, err
 }
 
 const getDeployment = `-- name: GetDeployment :one
-SELECT id, project_id, kind, status, commit_sha, commit_message, commit_author, image, workflow_run_id, run_attempt, workflow_run_url, error, started_at, built_at, finished_at, created_at, updated_at, gitops_commit_sha, deploy_started_at FROM deployments WHERE id = $1 AND project_id = $2
+SELECT id, project_id, kind, status, commit_sha, commit_message, commit_author, image, workflow_run_id, run_attempt, workflow_run_url, error, started_at, built_at, finished_at, created_at, updated_at, gitops_commit_sha, deploy_started_at, rollback_of FROM deployments WHERE id = $1 AND project_id = $2
 `
 
 type GetDeploymentParams struct {
@@ -94,12 +95,13 @@ func (q *Queries) GetDeployment(ctx context.Context, arg GetDeploymentParams) (D
 		&i.UpdatedAt,
 		&i.GitopsCommitSha,
 		&i.DeployStartedAt,
+		&i.RollbackOf,
 	)
 	return i, err
 }
 
 const getDeploymentByRun = `-- name: GetDeploymentByRun :one
-SELECT id, project_id, kind, status, commit_sha, commit_message, commit_author, image, workflow_run_id, run_attempt, workflow_run_url, error, started_at, built_at, finished_at, created_at, updated_at, gitops_commit_sha, deploy_started_at FROM deployments WHERE project_id = $1 AND workflow_run_id = $2 AND run_attempt = $3
+SELECT id, project_id, kind, status, commit_sha, commit_message, commit_author, image, workflow_run_id, run_attempt, workflow_run_url, error, started_at, built_at, finished_at, created_at, updated_at, gitops_commit_sha, deploy_started_at, rollback_of FROM deployments WHERE project_id = $1 AND workflow_run_id = $2 AND run_attempt = $3
 `
 
 type GetDeploymentByRunParams struct {
@@ -131,6 +133,42 @@ func (q *Queries) GetDeploymentByRun(ctx context.Context, arg GetDeploymentByRun
 		&i.UpdatedAt,
 		&i.GitopsCommitSha,
 		&i.DeployStartedAt,
+		&i.RollbackOf,
+	)
+	return i, err
+}
+
+const getLiveDeployment = `-- name: GetLiveDeployment :one
+SELECT id, project_id, kind, status, commit_sha, commit_message, commit_author, image, workflow_run_id, run_attempt, workflow_run_url, error, started_at, built_at, finished_at, created_at, updated_at, gitops_commit_sha, deploy_started_at, rollback_of FROM deployments WHERE project_id = $1 AND status = 'healthy'
+ORDER BY created_at DESC LIMIT 1
+`
+
+// What runs now: the newest deployment that became healthy. A failed rollout after it
+// leaves it running (old pods are kept until new ones are ready).
+func (q *Queries) GetLiveDeployment(ctx context.Context, projectID uuid.UUID) (Deployment, error) {
+	row := q.db.QueryRow(ctx, getLiveDeployment, projectID)
+	var i Deployment
+	err := row.Scan(
+		&i.ID,
+		&i.ProjectID,
+		&i.Kind,
+		&i.Status,
+		&i.CommitSha,
+		&i.CommitMessage,
+		&i.CommitAuthor,
+		&i.Image,
+		&i.WorkflowRunID,
+		&i.RunAttempt,
+		&i.WorkflowRunUrl,
+		&i.Error,
+		&i.StartedAt,
+		&i.BuiltAt,
+		&i.FinishedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.GitopsCommitSha,
+		&i.DeployStartedAt,
+		&i.RollbackOf,
 	)
 	return i, err
 }
@@ -173,8 +211,65 @@ func (q *Queries) InsertBuildDeployment(ctx context.Context, arg InsertBuildDepl
 	return result.RowsAffected(), nil
 }
 
+const insertRollbackDeployment = `-- name: InsertRollbackDeployment :one
+INSERT INTO deployments (id, project_id, kind, status, commit_sha, commit_message, commit_author, image,
+                         rollback_of, gitops_commit_sha, started_at, deploy_started_at)
+VALUES ($1, $2, 'rollback', 'deploying', $3, $4, $5, $6, $7, $8, now(), now())
+RETURNING id, project_id, kind, status, commit_sha, commit_message, commit_author, image, workflow_run_id, run_attempt, workflow_run_url, error, started_at, built_at, finished_at, created_at, updated_at, gitops_commit_sha, deploy_started_at, rollback_of
+`
+
+type InsertRollbackDeploymentParams struct {
+	ID              uuid.UUID
+	ProjectID       uuid.UUID
+	CommitSha       string
+	CommitMessage   string
+	CommitAuthor    string
+	Image           string
+	RollbackOf      *uuid.UUID
+	GitopsCommitSha *string
+}
+
+// A rollback starts at "deploying": its image was tested and built before, and the
+// GitOps commit that selects it has already been made.
+func (q *Queries) InsertRollbackDeployment(ctx context.Context, arg InsertRollbackDeploymentParams) (Deployment, error) {
+	row := q.db.QueryRow(ctx, insertRollbackDeployment,
+		arg.ID,
+		arg.ProjectID,
+		arg.CommitSha,
+		arg.CommitMessage,
+		arg.CommitAuthor,
+		arg.Image,
+		arg.RollbackOf,
+		arg.GitopsCommitSha,
+	)
+	var i Deployment
+	err := row.Scan(
+		&i.ID,
+		&i.ProjectID,
+		&i.Kind,
+		&i.Status,
+		&i.CommitSha,
+		&i.CommitMessage,
+		&i.CommitAuthor,
+		&i.Image,
+		&i.WorkflowRunID,
+		&i.RunAttempt,
+		&i.WorkflowRunUrl,
+		&i.Error,
+		&i.StartedAt,
+		&i.BuiltAt,
+		&i.FinishedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.GitopsCommitSha,
+		&i.DeployStartedAt,
+		&i.RollbackOf,
+	)
+	return i, err
+}
+
 const listBuildingDeployments = `-- name: ListBuildingDeployments :many
-SELECT id, project_id, kind, status, commit_sha, commit_message, commit_author, image, workflow_run_id, run_attempt, workflow_run_url, error, started_at, built_at, finished_at, created_at, updated_at, gitops_commit_sha, deploy_started_at FROM deployments WHERE project_id = $1 AND status = 'building'
+SELECT id, project_id, kind, status, commit_sha, commit_message, commit_author, image, workflow_run_id, run_attempt, workflow_run_url, error, started_at, built_at, finished_at, created_at, updated_at, gitops_commit_sha, deploy_started_at, rollback_of FROM deployments WHERE project_id = $1 AND status = 'building'
 `
 
 func (q *Queries) ListBuildingDeployments(ctx context.Context, projectID uuid.UUID) ([]Deployment, error) {
@@ -206,6 +301,7 @@ func (q *Queries) ListBuildingDeployments(ctx context.Context, projectID uuid.UU
 			&i.UpdatedAt,
 			&i.GitopsCommitSha,
 			&i.DeployStartedAt,
+			&i.RollbackOf,
 		); err != nil {
 			return nil, err
 		}
@@ -218,7 +314,7 @@ func (q *Queries) ListBuildingDeployments(ctx context.Context, projectID uuid.UU
 }
 
 const listDeploying = `-- name: ListDeploying :many
-SELECT d.id, d.project_id, d.kind, d.status, d.commit_sha, d.commit_message, d.commit_author, d.image, d.workflow_run_id, d.run_attempt, d.workflow_run_url, d.error, d.started_at, d.built_at, d.finished_at, d.created_at, d.updated_at, d.gitops_commit_sha, d.deploy_started_at, p.namespace, p.health_check_path
+SELECT d.id, d.project_id, d.kind, d.status, d.commit_sha, d.commit_message, d.commit_author, d.image, d.workflow_run_id, d.run_attempt, d.workflow_run_url, d.error, d.started_at, d.built_at, d.finished_at, d.created_at, d.updated_at, d.gitops_commit_sha, d.deploy_started_at, d.rollback_of, p.namespace, p.health_check_path
 FROM deployments d JOIN projects p ON p.id = d.project_id
 WHERE d.status = 'deploying'
 ORDER BY d.deploy_started_at
@@ -260,6 +356,7 @@ func (q *Queries) ListDeploying(ctx context.Context) ([]ListDeployingRow, error)
 			&i.Deployment.UpdatedAt,
 			&i.Deployment.GitopsCommitSha,
 			&i.Deployment.DeployStartedAt,
+			&i.Deployment.RollbackOf,
 			&i.Namespace,
 			&i.HealthCheckPath,
 		); err != nil {
@@ -274,7 +371,7 @@ func (q *Queries) ListDeploying(ctx context.Context) ([]ListDeployingRow, error)
 }
 
 const listDeployments = `-- name: ListDeployments :many
-SELECT id, project_id, kind, status, commit_sha, commit_message, commit_author, image, workflow_run_id, run_attempt, workflow_run_url, error, started_at, built_at, finished_at, created_at, updated_at, gitops_commit_sha, deploy_started_at FROM deployments WHERE project_id = $1 ORDER BY created_at DESC, id DESC LIMIT $2
+SELECT id, project_id, kind, status, commit_sha, commit_message, commit_author, image, workflow_run_id, run_attempt, workflow_run_url, error, started_at, built_at, finished_at, created_at, updated_at, gitops_commit_sha, deploy_started_at, rollback_of FROM deployments WHERE project_id = $1 ORDER BY created_at DESC, id DESC LIMIT $2
 `
 
 type ListDeploymentsParams struct {
@@ -311,6 +408,7 @@ func (q *Queries) ListDeployments(ctx context.Context, arg ListDeploymentsParams
 			&i.UpdatedAt,
 			&i.GitopsCommitSha,
 			&i.DeployStartedAt,
+			&i.RollbackOf,
 		); err != nil {
 			return nil, err
 		}
@@ -320,6 +418,17 @@ func (q *Queries) ListDeployments(ctx context.Context, arg ListDeploymentsParams
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockProjectDeploys = `-- name: LockProjectDeploys :exec
+SELECT pg_advisory_xact_lock(hashtextextended('deploy:' || $1::uuid::text, 0))
+`
+
+// Held until the transaction ends. Every action that starts a rollout (the poller's
+// deploy, a rollback click) takes it first, so only one runs per project at a time.
+func (q *Queries) LockProjectDeploys(ctx context.Context, projectID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, lockProjectDeploys, projectID)
+	return err
 }
 
 const transitionDeployment = `-- name: TransitionDeployment :execrows

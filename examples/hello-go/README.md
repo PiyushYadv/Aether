@@ -4,7 +4,7 @@ The demo application for Aether: a small Go HTTP service.
 
 | Path | Answer |
 |---|---|
-| `GET /` | `{"message": "Hello from Aether!", "version": "<commit sha>", "host": "<pod name>"}` |
+| `GET /` | `{"message": "Hello from Aether, v2!", "version": "<commit sha>", "host": "<pod name>"}` |
 | `GET /healthz` | `{"status": "ok"}`: Kubernetes uses this to decide if a pod is ready |
 
 ```bash

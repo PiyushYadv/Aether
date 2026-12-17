@@ -5,6 +5,7 @@ import { useParams, useRouter } from "next/navigation";
 import { useState } from "react";
 import { toast } from "sonner";
 
+import { AppStatusCard } from "@/components/app/app-status-card";
 import { DeploymentsCard } from "@/components/app/deployments-card";
 import { ProjectForm } from "@/components/app/project-form";
 import { ProjectHeader } from "@/components/app/project-header";
@@ -55,6 +56,8 @@ export default function ProjectPage() {
           )
         }
       />
+
+      {p && <AppStatusCard project={p} />}
 
       {p ? <DeploymentsCard project={p} /> : <Skeleton className="h-48" />}
 
@@ -146,7 +149,8 @@ export default function ProjectPage() {
             <AlertDialogHeader>
               <AlertDialogTitle>Delete {p.name}?</AlertDialogTitle>
               <AlertDialogDescription>
-                Type <span className="font-mono text-foreground">{p.slug}</span> to confirm.
+                This also removes the app from the cluster (Aether deletes its folder in the GitOps repository). Type{" "}
+                <span className="font-mono text-foreground">{p.slug}</span> to confirm.
               </AlertDialogDescription>
             </AlertDialogHeader>
             <Input value={confirmText} onChange={(e) => setConfirmText(e.target.value)} className="font-mono" aria-label="Project slug" autoFocus />

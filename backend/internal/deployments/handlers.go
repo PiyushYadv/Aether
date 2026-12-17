@@ -1,6 +1,7 @@
 package deployments
 
 import (
+	"errors"
 	"net/http"
 	"time"
 
@@ -9,6 +10,7 @@ import (
 
 	"aether/internal/database"
 	"aether/internal/database/db"
+	"aether/internal/kube"
 	"aether/internal/platform/httpx"
 	"aether/internal/projects"
 )
@@ -16,10 +18,11 @@ import (
 type Handler struct {
 	store  *database.Store
 	syncer *Syncer
+	kube   kube.Reader // nil when Aether has no access to a cluster
 }
 
-func NewHandler(store *database.Store, syncer *Syncer) *Handler {
-	return &Handler{store: store, syncer: syncer}
+func NewHandler(store *database.Store, syncer *Syncer, k kube.Reader) *Handler {
+	return &Handler{store: store, syncer: syncer, kube: k}
 }
 
 type deploymentDTO struct {
@@ -41,6 +44,7 @@ type deploymentDTO struct {
 	GitOpsCommitSHA *string    `json:"gitops_commit_sha"`
 	GitOpsCommitURL *string    `json:"gitops_commit_url"`
 	DeployStartedAt *time.Time `json:"deploy_started_at"`
+	RollbackOf      *uuid.UUID `json:"rollback_of"`
 	CreatedAt       time.Time  `json:"created_at"`
 	UpdatedAt       time.Time  `json:"updated_at"`
 }
@@ -51,7 +55,7 @@ func (h *Handler) toDTO(d db.Deployment) deploymentDTO {
 		u := "https://github.com/" + h.syncer.gitops.Repo + "/commit/" + *d.GitopsCommitSha
 		commitURL = &u
 	}
-	return deploymentDTO{GitOpsCommitSHA: d.GitopsCommitSha, GitOpsCommitURL: commitURL, DeployStartedAt: d.DeployStartedAt, ID: d.ID, Kind: d.Kind, Status: d.Status, CommitSHA: d.CommitSha, CommitMessage: d.CommitMessage,
+	return deploymentDTO{GitOpsCommitSHA: d.GitopsCommitSha, GitOpsCommitURL: commitURL, DeployStartedAt: d.DeployStartedAt, RollbackOf: d.RollbackOf, ID: d.ID, Kind: d.Kind, Status: d.Status, CommitSHA: d.CommitSha, CommitMessage: d.CommitMessage,
 		CommitAuthor: d.CommitAuthor, Image: d.Image, WorkflowRunID: d.WorkflowRunID, RunAttempt: d.RunAttempt, WorkflowRunURL: d.WorkflowRunUrl,
 		Error: d.Error, StartedAt: d.StartedAt, BuiltAt: d.BuiltAt, FinishedAt: d.FinishedAt, CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt}
 }
@@ -114,4 +118,32 @@ func (h *Handler) Sync(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	return h.writeList(w, r, p.ID)
+}
+
+// Rollback starts a rollback to the deployment in the URL (see Syncer.Rollback).
+func (h *Handler) Rollback(w http.ResponseWriter, r *http.Request) error {
+	p := projects.FromContext(r.Context())
+	id, err := uuid.Parse(chi.URLParam(r, "deploymentID"))
+	if err != nil {
+		return httpx.NotFound("Deployment not found.")
+	}
+	d, err := h.syncer.Rollback(r.Context(), p, id)
+	var rbErr *RollbackError
+	if errors.As(err, &rbErr) {
+		switch rbErr.Status {
+		case http.StatusNotFound:
+			return httpx.NotFound(rbErr.Message)
+		case http.StatusUnprocessableEntity:
+			return httpx.Unprocessable(rbErr.Message)
+		case http.StatusBadGateway:
+			return httpx.Upstream(rbErr.Message)
+		default:
+			return httpx.Conflict(rbErr.Message)
+		}
+	}
+	if err != nil {
+		return err
+	}
+	httpx.WriteJSON(w, http.StatusCreated, h.toDTO(d))
+	return nil
 }

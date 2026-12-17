@@ -11,7 +11,7 @@ tag into a GitOps repository, and Argo CD deploys it to Kubernetes. Aether watch
 keeps deployment history, shows logs and Prometheus metrics, and rolls back by writing an older tag
 to Git. The backend is Go with PostgreSQL, the dashboard is Next.js."
 
-Be honest about status: today sign-in, projects, CI and CD to a local cluster are done (S1–S3); say which later steps are finished at the time of the interview.
+Be honest about status: today sign-in, projects, CI, CD to a local cluster, logs and rollback are done (S1–S4); say which later steps are finished at the time of the interview.
 
 ## S1: the foundation
 
@@ -169,6 +169,44 @@ the reason taken from the pods (image pull error, crash loop, health check).
 | Why is the GitOps repo public? | It contains no secrets (image names, ports, sizes), and Argo CD then needs no Git credentials in the cluster. |
 | Why Kind? | A real Kubernetes API in Docker, free, same manifests as EKS. |
 
-## S4–S5
+## S4: Operate
 
-Added as each step is built: pod logs and rollback, Prometheus and PromQL, Grafana.
+### What to explain
+
+**Where logs come from.** A container writes to stdout/stderr; the node's container runtime keeps
+it in a file; the Kubernetes API serves it at `GET /api/v1/namespaces/<ns>/pods/<pod>/log`. Aether
+asks for the last 200 lines (`tailLines`), with timestamps, capped at 256 KiB. `previous=true`
+returns the container instance before the last restart: that's where a crash's last words are.
+The dashboard re-asks every 5 s; it's a real request each time, not a fake stream.
+
+**Pod status words.** `Running` + ready = serving. `CrashLoopBackOff` = it keeps exiting and
+Kubernetes waits longer between restarts. `ImagePullBackOff` = it can't get the image.
+`CreateContainerConfigError` = the pod spec can't be applied (e.g. the non-root rule). Restart count
+and last exit code tell you how often and how it died.
+
+**Rollback = a Git commit.** Aether writes the older image tag to the same values file; Argo CD
+sees the change and does a normal rolling update. No rebuild, no `kubectl`, and the GitOps history
+shows "Roll back hello-go to f1822a8" with who and when. Kubernetes even kept the old ReplicaSet
+(`revisionHistoryLimit`), so it reused it.
+
+**Why only to healthy versions.** "Healthy" means it passed tests, was built, and ran with passing
+health checks. Rolling back to something that never ran would be a deploy of unknown code.
+
+**Concurrency.** A rollback click and the background poller could both try to start a rollout. A
+Postgres advisory lock per project makes them take turns; a unique index refuses two rollouts in
+progress as a backstop.
+
+### Likely questions
+
+| Question | Points to make |
+|---|---|
+| Readiness vs liveness again? | Readiness gates traffic and rollouts; liveness restarts a stuck container. Same endpoint here, different consequences. |
+| How do you debug a crash-looping pod? | Status shows `CrashLoopBackOff` and the exit code; logs with "before the last restart" show why it exited. |
+| Why not `kubectl rollout undo`? | It changes the cluster behind Git's back; Argo CD would put it back (self-heal). In GitOps, Git is the source of truth, so rollback is a commit. |
+| What happens to a rollback when you push again? | The next successful build deploys normally; until then the rollback stays. |
+| Can a user read another app's logs? | No: the project owner check (404 otherwise), and the pod must belong to the project's app in its namespace. Aether's role can read logs but never Secrets or write anything. |
+| What is an advisory lock? | A named lock in Postgres that the app chooses to take; `_xact_` releases it at commit or rollback, so it can't leak. |
+
+## S5
+
+Added when it is built: Prometheus scraping, PromQL basics, Grafana.

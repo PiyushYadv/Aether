@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Aether API
-  version: 0.4.0
+  version: 0.5.0
   description: |
     Aether self-service deployment platform API.
 
@@ -20,6 +20,7 @@ tags:
   - name: auth
   - name: projects
   - name: deployments
+  - name: cluster
 
 paths:
   /openapi.yaml:
@@ -218,6 +219,63 @@ paths:
         "200": { description: Deployment, content: { application/json: { schema: { $ref: "#/components/schemas/Deployment" } } } }
         "404": { $ref: "#/components/responses/Error" }
 
+  /projects/{projectID}/deployments/{deploymentID}/rollback:
+    parameters:
+      - { $ref: "#/components/parameters/projectID" }
+      - { name: deploymentID, in: path, required: true, schema: { type: string, format: uuid }, description: The earlier healthy deployment to go back to }
+    post:
+      tags: [deployments]
+      summary: Roll back to an earlier healthy version
+      description: >
+        Commits that version's image tag to the GitOps repository and creates a deployment of kind
+        `rollback` in status `deploying`. Refused while another rollout runs, for the version already
+        running, and for versions that were never healthy. 10/min per user.
+      security: [{ session: [] }]
+      responses:
+        "201": { description: Rollback started, content: { application/json: { schema: { $ref: "#/components/schemas/Deployment" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "502": { $ref: "#/components/responses/Error" }
+
+  /projects/{projectID}/status:
+    parameters: [{ $ref: "#/components/parameters/projectID" }]
+    get:
+      tags: [cluster]
+      summary: The app's Deployment and pods, read live from Kubernetes
+      security: [{ session: [] }]
+      responses:
+        "200": { description: Status, content: { application/json: { schema: { $ref: "#/components/schemas/AppStatus" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /projects/{projectID}/pods/{pod}/logs:
+    parameters:
+      - { $ref: "#/components/parameters/projectID" }
+      - { name: pod, in: path, required: true, schema: { type: string, pattern: "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" } }
+      - { name: tail, in: query, schema: { type: integer, minimum: 10, maximum: 1000, default: 200 } }
+      - { name: previous, in: query, schema: { type: boolean, default: false }, description: Logs of the container before its last restart }
+    get:
+      tags: [cluster]
+      summary: Last lines of one pod's logs, read from Kubernetes
+      security: [{ session: [] }]
+      responses:
+        "200":
+          description: Logs (at most 256 KiB)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  pod: { type: string }
+                  previous: { type: boolean }
+                  tail: { type: integer }
+                  logs: { type: string, description: One line per entry, each starting with an RFC 3339 timestamp }
+                  fetched_at: { type: string, format: date-time }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "502": { $ref: "#/components/responses/Error" }
+
 components:
   securitySchemes:
     session:
@@ -246,6 +304,40 @@ components:
                   request_id: { type: string }
 
   schemas:
+    AppStatus:
+      type: object
+      properties:
+        cluster: { type: string, enum: [connected, not_configured, unreachable] }
+        message: { type: string }
+        namespace: { type: string }
+        deployment:
+          type: [object, "null"]
+          properties:
+            image: { type: string }
+            version: { type: string }
+            replicas: { type: integer }
+            updated: { type: integer }
+            ready: { type: integer }
+            available: { type: integer }
+            conditions: { type: array, items: { type: object } }
+        pods:
+          type: array
+          items:
+            type: object
+            properties:
+              name: { type: string }
+              phase: { type: string }
+              ready: { type: boolean }
+              restarts: { type: integer }
+              created_at: { type: string, format: date-time }
+              started_at: { type: [string, "null"], format: date-time }
+              image: { type: string }
+              version: { type: string }
+              node: { type: string }
+              waiting_reason: { type: string }
+              waiting_message: { type: string }
+              last_exit_code: { type: [integer, "null"] }
+              last_exit_reason: { type: string }
     Me:
       type: object
       properties:
@@ -312,6 +404,7 @@ components:
         gitops_commit_sha: { type: [string, "null"], description: Commit in the GitOps repo that set this image tag }
         gitops_commit_url: { type: [string, "null"] }
         deploy_started_at: { type: [string, "null"], format: date-time, description: When that commit was made }
+        rollback_of: { type: [string, "null"], format: uuid, description: For a rollback, the deployment whose version it restores }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
     DeploymentList:

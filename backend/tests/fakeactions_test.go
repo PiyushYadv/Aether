@@ -262,3 +262,12 @@ func (f *fakeActions) commitCount() int {
 	defer f.mu.Unlock()
 	return len(f.commits)
 }
+
+func (f *fakeActions) lastCommit() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.commits) == 0 {
+		return ""
+	}
+	return f.commits[len(f.commits)-1]
+}

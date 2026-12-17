@@ -186,17 +186,17 @@ func (s *Syncer) record(ctx context.Context, p db.Project, token string, run git
 
 // transition moves a deployment from its current status; see transitionDeployment.
 func (s *Syncer) transition(ctx context.Context, d db.Deployment, to Status, fields db.TransitionDeploymentParams) error {
-	return transitionDeployment(ctx, s.store, s.log, d, to, fields)
+	return transitionDeployment(ctx, s.store.Q, s.log, d, to, fields)
 }
 
 // transitionDeployment checks the rules in state.go first and then does a
 // compare-and-set in the database, so a move happens at most once.
-func transitionDeployment(ctx context.Context, store *database.Store, log *slog.Logger, d db.Deployment, to Status, fields db.TransitionDeploymentParams) error {
+func transitionDeployment(ctx context.Context, q *db.Queries, log *slog.Logger, d db.Deployment, to Status, fields db.TransitionDeploymentParams) error {
 	if err := CanTransition(Status(d.Status), to); err != nil {
 		return err
 	}
 	fields.ID, fields.FromStatus, fields.ToStatus = d.ID, d.Status, string(to)
-	n, err := store.Q.TransitionDeployment(ctx, fields)
+	n, err := q.TransitionDeployment(ctx, fields)
 	if err != nil {
 		return err
 	}

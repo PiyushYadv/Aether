@@ -1,7 +1,7 @@
 # Deployment Flow
 
-> **Built so far (S1–S3):** everything on this page except rollback (S4). Verified live on
-> 2026-12-17 with `PiyushYadv/hello-go` on a local Kind cluster.
+> **Built so far (S1–S4):** everything on this page. Verified live on 2026-12-17 with
+> `PiyushYadv/hello-go` on a local Kind cluster.
 
 ## From push to running pods
 
@@ -97,11 +97,22 @@ version keeps serving and the message says so.
 Application, Deployment and Service. If GitHub refuses, the project is kept. The empty namespace
 is left behind.
 
-## Rollback
+## Rollback (S4)
 
-Pick an earlier deployment that was healthy → Aether commits its image tag again → Argo CD rolls
-it out. A rollback is a new deployment of kind `rollback`; it skips `building` because that image
-was already tested and built.
+Pick an earlier deployment that was healthy → **Roll back** → Aether commits its image tag to the
+GitOps repo → Argo CD rolls it out → the watcher marks it healthy or failed. Same path as a
+deploy; nothing is rebuilt.
+
+- The new deployment has kind `rollback`, `rollback_of` = the deployment it restores, and starts
+  at `deploying` (its image was tested and built before).
+- Refused (with the reason): while another rollout runs, to the version already running, to a
+  version that was never healthy, and when deploying is off.
+- It stays until the next push is built: the poller never deploys an older build over it.
+- To go forward again, roll back to the newer healthy version (it also has the button).
+
+**One deploy action at a time.** Both the poller's deploy and a rollback run inside a database
+transaction that first takes `pg_advisory_xact_lock` for the project. A rollback click and a
+poll can't interleave; the unique index on `status = 'deploying'` is a second guard.
 
 ## How polling stays correct
 

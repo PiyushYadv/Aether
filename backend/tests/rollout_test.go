@@ -2,6 +2,7 @@ package tests
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
 	"strings"
@@ -17,14 +18,27 @@ const gitopsRepo = "octo/gitops"
 
 // fakeCluster is a kube.Reader whose Deployments and Pods the test sets directly.
 type fakeCluster struct {
-	mu   sync.Mutex
-	deps map[string]*kube.Deployment
-	pods map[string][]kube.Pod
-	err  error
+	mu      sync.Mutex
+	deps    map[string]*kube.Deployment
+	pods    map[string][]kube.Pod
+	logs    map[string]string // "ns/pod/previous" → text
+	err     error
+	logArgs string // the last PodLogs call, to check what was asked for
 }
 
 func newFakeCluster() *fakeCluster {
-	return &fakeCluster{deps: map[string]*kube.Deployment{}, pods: map[string][]kube.Pod{}}
+	return &fakeCluster{deps: map[string]*kube.Deployment{}, pods: map[string][]kube.Pod{}, logs: map[string]string{}}
+}
+
+func (f *fakeCluster) PodLogs(_ context.Context, ns, pod, container string, tail int, previous bool) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.logArgs = fmt.Sprintf("%s/%s container=%s tail=%d previous=%v", ns, pod, container, tail, previous)
+	text, ok := f.logs[fmt.Sprintf("%s/%s/%v", ns, pod, previous)]
+	if !ok {
+		return "", &kube.APIError{Status: 400, Message: "previous terminated container \"app\" in pod \"" + pod + "\" not found"}
+	}
+	return text, f.err
 }
 
 func (f *fakeCluster) GetDeployment(_ context.Context, ns, name string) (*kube.Deployment, error) {

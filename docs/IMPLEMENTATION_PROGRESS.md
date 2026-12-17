@@ -9,11 +9,39 @@ Plan: [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md). The larger original desi
 | S1. Simplify the foundation | ✅ 2026-12-17 |
 | S2. CI (example app, workflow, GitHub poller, deployment history) | ✅ 2026-12-17, verified live on GitHub |
 | S3. CD with GitOps (Kind, Argo CD, Helm chart, rollout watching) | ✅ 2026-12-17, verified live |
-| S4. Operate (pods, logs, rollback) | 🔜 next |
-| S4. Operate (status, logs, rollback, health checks) | 🔜 |
-| S5. Monitor (Prometheus, Grafana) | 🔜 |
+| S4. Operate (pod status, logs, rollback) | ✅ 2026-12-17, verified live |
+| S5. Monitor (Prometheus, Grafana) | 🔜 next |
 | S6. Cloud with Terraform (optional, approval required) | 🔜 |
 | S7. Polish | 🔜 |
+
+## S4. Operate ✅
+
+| Item | Status | Verified by |
+|---|---|---|
+| Health checks: readiness and liveness probes on the project's health path | ✅ (in the chart since S3) | live rollouts; a pod that never passes readiness fails the rollout |
+| `GET /projects/{id}/status`: Deployment replicas and pods, read live from Kubernetes; says plainly when there is no cluster or it is unreachable | ✅ | `TestPodStatusAndLogs`, `TestStatusWithoutCluster`; live |
+| `GET /projects/{id}/pods/{pod}/logs`: last N lines (10–1000, default 200, ≤ 256 KiB) from the Kubernetes API, optionally of the container before its last restart; only this project's pods | ✅ | `TestPodStatusAndLogs` (other pods, bad names, other users → 404), `TestPodLogs` (query sent to Kubernetes); live |
+| Rollback: `POST …/deployments/{id}/rollback` commits an earlier healthy image tag; new deployment of kind `rollback` starts at `deploying`, watched like any rollout; stays until the next push | ✅ | `TestRollback` (not to the running version, not to a never-healthy one, one rollout at a time, no redeploy over it, next push deploys), `TestRollbackProblems` (GitHub refuses → 502 and no row; deploys off → 409); live |
+| One deploy action per project at a time: Postgres advisory lock in the poller's deploy and in rollback (the S3 unique index stays as a second guard) | ✅ | code review; `TestRollback` "in progress" case |
+| Dashboard: "Running in Kubernetes" card (version, ready/up-to-date, pods with state, restarts, last exit), logs dialog (refresh every 5 s, previous container), Roll back button with confirmation, "Rollback to" label | ✅ | `app-status-card.test.tsx` (3), `deployments-card.test.tsx` (+3); browser |
+| Example app logs one line per request (not `/healthz`) | ✅ | live logs |
+
+### Live check (2026-12-17)
+
+| Step | Result |
+|---|---|
+| Status card for `f1822a8` | `connected`, 1 of 1 ready; the logs dialog showed the pod's real startup line |
+| Push `5eff5c6` (v2 greeting, request logs) | build → **healthy**; rollout **43 s** (Argo CD synced 34 s after the commit). Before the jitter change: 128 s |
+| Three requests through `kubectl port-forward` | all three appeared in the logs view (`GET /`, `GET /`, `GET /missing`) |
+| Roll back to `f1822a8` from the dashboard | one Roll back button (on `f1822a8`); confirmation; GitOps commit `7f4bdfb` "Roll back hello-go to f1822a8"; **healthy** after 51 s; the app answered `"Hello from Aether!"`, `version f1822a8…`. Kubernetes reused that version's old ReplicaSet |
+| Next polls | no redeploy of v2 over the rollback; no warnings or errors in the API log |
+
+Not checked live: rollback refusals (covered by integration tests) and deleting a project.
+
+### Test totals (last run)
+
+- Go: 8 unit-test packages + 33 integration tests against real PostgreSQL 17, all passing with `-race`.
+- Frontend: 29 tests in 5 files, all passing.
 
 ## S3. CD with GitOps ✅
 
@@ -40,16 +68,12 @@ Plan: [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md). The larger original desi
 | `f1822a8` | Numeric user (first checked by running the image through the chart in a scratch namespace) | **healthy**. Build 91 s, waited 14 s for Aether's next poll, rollout 128 s. `curl` through `kubectl port-forward` returned `{"message":"Hello from Aether!","version":"f1822a8…"}` |
 
 The 128 s rollout was almost all Argo CD noticing the commit (119 s); the pod was ready 7 s after
-the sync. The chart's default 60 s reconciliation jitter was then set to 0. Deploy time with
-that change is **not measured yet**.
+the sync. The chart's default 60 s reconciliation jitter was then set to 0; the next deploy (S4) took 43 s.
 
 During the failed rollouts the earlier failed pods stayed (there was never a healthy version
 before `f1822a8`), and nothing else in the cluster was affected.
 
-### Test totals (last run)
-
-- Go: 8 unit-test packages + 29 integration tests against real PostgreSQL 17, all passing with `-race`.
-- Frontend: 23 tests in 4 files, all passing.
+At the end of S3: 29 integration tests and 23 frontend tests.
 
 ## S2. CI ✅
 

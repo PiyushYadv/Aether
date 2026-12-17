@@ -51,3 +51,22 @@ SELECT sqlc.embed(d), p.namespace, p.health_check_path
 FROM deployments d JOIN projects p ON p.id = d.project_id
 WHERE d.status = 'deploying'
 ORDER BY d.deploy_started_at;
+
+-- name: LockProjectDeploys :exec
+-- Held until the transaction ends. Every action that starts a rollout (the poller's
+-- deploy, a rollback click) takes it first, so only one runs per project at a time.
+SELECT pg_advisory_xact_lock(hashtextextended('deploy:' || sqlc.arg(project_id)::uuid::text, 0));
+
+-- name: GetLiveDeployment :one
+-- What runs now: the newest deployment that became healthy. A failed rollout after it
+-- leaves it running (old pods are kept until new ones are ready).
+SELECT * FROM deployments WHERE project_id = $1 AND status = 'healthy'
+ORDER BY created_at DESC LIMIT 1;
+
+-- name: InsertRollbackDeployment :one
+-- A rollback starts at "deploying": its image was tested and built before, and the
+-- GitOps commit that selects it has already been made.
+INSERT INTO deployments (id, project_id, kind, status, commit_sha, commit_message, commit_author, image,
+                         rollback_of, gitops_commit_sha, started_at, deploy_started_at)
+VALUES ($1, $2, 'rollback', 'deploying', $3, $4, $5, $6, $7, $8, now(), now())
+RETURNING *;

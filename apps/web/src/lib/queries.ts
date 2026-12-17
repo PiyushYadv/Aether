@@ -3,7 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api } from "./api";
-import type { DeploymentList, Me, Project, ProjectInput, Providers, WorkflowFile } from "./types";
+import type { AppStatus, Deployment, DeploymentList, Me, PodLogs, Project, ProjectInput, Providers, WorkflowFile } from "./types";
 
 // Query keys are hierarchical so one invalidation refreshes everything beneath it.
 export const keys = {
@@ -13,6 +13,8 @@ export const keys = {
   project: (id: string) => ["projects", id] as const,
   deployments: (id: string) => ["projects", id, "deployments"] as const,
   workflow: (id: string) => ["projects", id, "workflow"] as const,
+  status: (id: string) => ["projects", id, "status"] as const,
+  logs: (id: string, pod: string, previous: boolean) => ["projects", id, "logs", pod, previous] as const,
 };
 
 // ---- Reads -----------------------------------------------------------------------
@@ -35,6 +37,21 @@ export const useDeployments = (id: string) =>
     queryFn: () => api<DeploymentList>(`/projects/${id}/deployments`),
     // Faster while something is in progress, so a build or rollout finishing shows up quickly.
     refetchInterval: (q) => (q.state.data?.deployments.some((d) => d.status === "building" || d.status === "deploying") ? 5_000 : 30_000),
+  });
+
+// Read live from Kubernetes on every request (through Aether's API), every 5 s.
+export const useAppStatus = (id: string) =>
+  useQuery({ queryKey: keys.status(id), queryFn: () => api<AppStatus>(`/projects/${id}/status`), refetchInterval: 5_000 });
+
+// The last 200 lines of a pod's log. With follow on, re-read every 5 s: each refresh is a
+// real request to Kubernetes, never generated text.
+export const usePodLogs = (id: string, pod: string | null, previous: boolean, follow: boolean) =>
+  useQuery({
+    queryKey: keys.logs(id, pod ?? "", previous),
+    queryFn: () => api<PodLogs>(`/projects/${id}/pods/${encodeURIComponent(pod!)}/logs?tail=200${previous ? "&previous=true" : ""}`),
+    enabled: !!pod,
+    refetchInterval: follow && !previous ? 5_000 : false,
+    retry: false,
   });
 
 export const useWorkflow = (id: string, enabled: boolean) =>
@@ -94,5 +111,13 @@ export function useSyncDeployments(id: string) {
   return useMutation({
     mutationFn: () => api<DeploymentList>(`/projects/${id}/deployments/sync`, { method: "POST" }),
     onSuccess: (list) => qc.setQueryData(keys.deployments(id), list),
+  });
+}
+
+export function useRollback(projectId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (deploymentId: string) => api<Deployment>(`/projects/${projectId}/deployments/${deploymentId}/rollback`, { method: "POST" }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.project(projectId) }),
   });
 }

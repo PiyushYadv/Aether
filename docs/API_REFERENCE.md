@@ -42,8 +42,11 @@ The machine-readable contract is [`backend/api/openapi.yaml`](../backend/api/ope
 | GET | `/projects/{id}/deployments` | `{deployments, last_synced_at, sync_error, deploys_enabled, namespace}`, 50 newest first. Each deployment includes `gitops_commit_sha`, `gitops_commit_url` and `deploy_started_at` once it was deployed. |
 | POST | `/projects/{id}/deployments/sync` | Check GitHub now; same response. Fixable problems come back in `sync_error`, not as an HTTP error. 10/min per user. |
 | GET | `/projects/{id}/deployments/{deploymentID}` | One deployment |
+| POST | `/projects/{id}/deployments/{deploymentID}/rollback` | 201 with the new `rollback` deployment. 409 (rollout running, already running, deploying off), 422 (never healthy), 502 (GitHub refused the commit). 10/min per user. |
+| GET | `/projects/{id}/status` | `{cluster: connected\|not_configured\|unreachable, message, namespace, deployment, pods}`, read live from Kubernetes |
+| GET | `/projects/{id}/pods/{pod}/logs?tail=200&previous=false` | `{pod, previous, tail, logs, fetched_at}`; only pods of this project's app |
 
-Routes for later steps (rollback, status, logs, metrics) are listed in
+Routes for later steps (metrics) are listed in
 [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md#6-api-all-under-apiv1-json-session-cookie).
 
 Example:

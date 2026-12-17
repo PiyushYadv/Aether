@@ -71,23 +71,29 @@ func (s *Syncer) deployLatest(ctx context.Context, p db.Project, token string) e
 	if !s.DeploysEnabled() {
 		return nil
 	}
-	running, err := s.store.Q.CountDeploying(ctx, p.ID)
-	if err != nil || running > 0 {
-		return err
-	}
-	d, err := s.store.Q.GetDeployCandidate(ctx, p.ID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	commit, err := s.commitValues(ctx, p, d, token)
-	if err != nil {
-		return err
-	}
-	now := time.Now()
-	return s.transition(ctx, d, StatusDeploying, db.TransitionDeploymentParams{GitopsCommitSha: &commit, DeployStartedAt: &now})
+	return s.store.InTx(ctx, func(q *db.Queries) error {
+		// One deploy action per project at a time (this poll, "Check now", a rollback).
+		if err := q.LockProjectDeploys(ctx, p.ID); err != nil {
+			return err
+		}
+		running, err := q.CountDeploying(ctx, p.ID)
+		if err != nil || running > 0 {
+			return err
+		}
+		d, err := q.GetDeployCandidate(ctx, p.ID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		commit, err := s.commitValues(ctx, p, d, token)
+		if err != nil {
+			return err
+		}
+		now := time.Now()
+		return transitionDeployment(ctx, q, s.log, d, StatusDeploying, db.TransitionDeploymentParams{GitopsCommitSha: &commit, DeployStartedAt: &now})
+	})
 }
 
 // commitValues writes the project's values file for deployment d and returns the commit.
@@ -97,7 +103,11 @@ func (s *Syncer) commitValues(ctx context.Context, p db.Project, d db.Deployment
 	if err != nil && github.StatusOf(err) != 404 {
 		return "", &gitopsError{s.gitops.Repo, err}
 	}
-	msg := fmt.Sprintf("Deploy %s %s\n\nAether %s deployment %s\nImage: %s", p.Slug, d.CommitSha[:7], d.Kind, d.ID, d.Image)
+	verb := "Deploy"
+	if d.Kind == "rollback" {
+		verb = "Roll back"
+	}
+	msg := fmt.Sprintf("%s %s to %s\n\nAether %s deployment %s\nImage: %s", verb, p.Slug, d.CommitSha[:7], d.Kind, d.ID, d.Image)
 	commit, err := s.contents.PutFile(ctx, token, s.gitops.Repo, path, s.gitops.Branch, msg, Values(p, d), sha)
 	if err != nil {
 		return "", &gitopsError{s.gitops.Repo, err}

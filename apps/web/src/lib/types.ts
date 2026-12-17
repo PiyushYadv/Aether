@@ -70,6 +70,7 @@ export interface Deployment {
   gitops_commit_sha: string | null;
   gitops_commit_url: string | null;
   deploy_started_at: string | null;
+  rollback_of: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -86,4 +87,44 @@ export interface WorkflowFile {
   path: string;
   content: string;
   image_repository: string;
+}
+
+export interface PodStatus {
+  name: string;
+  phase: string;
+  ready: boolean;
+  restarts: number;
+  created_at: string;
+  started_at: string | null;
+  image: string;
+  version: string;
+  node: string;
+  waiting_reason?: string;
+  waiting_message?: string;
+  last_exit_code: number | null;
+  last_exit_reason?: string;
+}
+
+export interface AppStatus {
+  cluster: "connected" | "not_configured" | "unreachable";
+  message?: string;
+  namespace: string;
+  deployment: {
+    image: string;
+    version: string;
+    replicas: number;
+    updated: number;
+    ready: number;
+    available: number;
+    conditions: { type: string; status: string; reason: string; message: string }[];
+  } | null;
+  pods: PodStatus[];
+}
+
+export interface PodLogs {
+  pod: string;
+  previous: boolean;
+  tail: number;
+  logs: string;
+  fetched_at: string;
 }

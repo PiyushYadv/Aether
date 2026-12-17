@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -24,7 +25,13 @@ type Reader interface {
 	// GetDeployment returns nil, nil when the Deployment does not exist (yet).
 	GetDeployment(ctx context.Context, namespace, name string) (*Deployment, error)
 	ListPods(ctx context.Context, namespace, labelSelector string) ([]Pod, error)
+	// PodLogs returns the last tailLines lines a container wrote (with timestamps).
+	// previous=true reads the container instance before the last restart.
+	PodLogs(ctx context.Context, namespace, pod, container string, tailLines int, previous bool) (string, error)
 }
+
+// LogLimitBytes caps how much log text one request returns.
+const LogLimitBytes = 256 << 10
 
 // Deployment is the part of an apps/v1 Deployment Aether reads.
 type Deployment struct {
@@ -65,13 +72,16 @@ type Condition struct {
 // Pod is the part of a v1 Pod Aether reads.
 type Pod struct {
 	Metadata struct {
-		Name string `json:"name"`
+		Name              string    `json:"name"`
+		CreationTimestamp time.Time `json:"creationTimestamp"`
 	} `json:"metadata"`
 	Spec struct {
+		NodeName   string      `json:"nodeName"`
 		Containers []Container `json:"containers"`
 	} `json:"spec"`
 	Status struct {
 		Phase             string            `json:"phase"`
+		StartTime         *time.Time        `json:"startTime"`
 		ContainerStatuses []ContainerStatus `json:"containerStatuses"`
 	} `json:"status"`
 }
@@ -85,6 +95,9 @@ type ContainerStatus struct {
 			Reason  string `json:"reason"`
 			Message string `json:"message"`
 		} `json:"waiting"`
+		Running *struct {
+			StartedAt time.Time `json:"startedAt"`
+		} `json:"running"`
 	} `json:"state"`
 	LastState struct {
 		Terminated *struct {
@@ -158,28 +171,46 @@ func (c *Client) ListPods(ctx context.Context, namespace, labelSelector string) 
 	return out.Items, err
 }
 
+func (c *Client) PodLogs(ctx context.Context, namespace, pod, container string, tailLines int, previous bool) (string, error) {
+	q := url.Values{"container": {container}, "tailLines": {strconv.Itoa(tailLines)}, "timestamps": {"true"},
+		"limitBytes": {strconv.Itoa(LogLimitBytes)}}
+	if previous {
+		q.Set("previous", "true")
+	}
+	body, err := c.raw(ctx, "/api/v1/namespaces/"+url.PathEscape(namespace)+"/pods/"+url.PathEscape(pod)+"/log?"+q.Encode())
+	return string(body), err
+}
+
 func (c *Client) get(ctx context.Context, path string, into any) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+path, nil)
+	body, err := c.raw(ctx, path)
 	if err != nil {
 		return err
 	}
+	return json.Unmarshal(body, into)
+}
+
+// raw sends one GET request and returns the body of a 200 answer.
+func (c *Client) raw(ctx context.Context, path string) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+path, nil)
+	if err != nil {
+		return nil, err
+	}
 	req.Header.Set("Authorization", "Bearer "+c.token)
-	req.Header.Set("Accept", "application/json")
 	res, err := c.http.Do(req)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer res.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(res.Body, 8<<20))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if res.StatusCode != http.StatusOK {
 		var status struct {
 			Message string `json:"message"`
 		}
 		_ = json.Unmarshal(body, &status)
-		return &APIError{Status: res.StatusCode, Message: status.Message}
+		return nil, &APIError{Status: res.StatusCode, Message: status.Message}
 	}
-	return json.Unmarshal(body, into)
+	return body, nil
 }

@@ -37,6 +37,9 @@ Basic, explainable controls. Each one lists the test that proves it.
 | Project settings injecting YAML into the GitOps repo | Values are JSON-quoted; parsed back with unknown keys rejected | `TestValues` |
 | Two writers overwriting each other in Git | Every update names the file's current blob SHA; GitHub answers 409 if it changed | `TestContents`, fake GitHub enforces it |
 | App containers with too many privileges | Chart: `runAsNonRoot`, `RuntimeDefault` seccomp, no privilege escalation, read-only root filesystem, all capabilities dropped, no service-account token mounted | live: an image with a named `USER` was refused, and Aether reported why |
+| Reading logs of pods outside the project | The pod name must match Kubernetes' name rules and be in the project's own pod list (label selector in the project's namespace); other names → 404 | `TestPodStatusAndLogs` |
+| Huge log responses | `tailLines` 10–1000 and `limitBytes` 256 KiB sent to Kubernetes | `TestPodLogs` |
+| Rollback to something untested | Only to a deployment that reached `healthy`, i.e. built after passing tests and run successfully before | `TestRollback` |
 | A bad version taking the app down | Rolling update with `maxUnavailable: 0` and readiness probes: old pods keep serving until new ones are ready | live check (failed rollouts left the previous pods untouched) |
 
 ## Rules for later steps (from the plan)

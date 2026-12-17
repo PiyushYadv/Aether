@@ -29,6 +29,11 @@ func Forbidden(msg string) *Error { return &Error{http.StatusForbidden, "forbidd
 func NotFound(msg string) *Error  { return &Error{http.StatusNotFound, "not_found", msg, nil} }
 func Conflict(msg string) *Error  { return &Error{http.StatusConflict, "conflict", msg, nil} }
 
+// Unprocessable is a well-formed request that asks for something not allowed.
+func Unprocessable(msg string) *Error {
+	return &Error{http.StatusUnprocessableEntity, "unprocessable", msg, nil}
+}
+
 // Upstream reports that a service Aether depends on (GitHub) refused or failed a request.
 func Upstream(msg string) *Error { return &Error{http.StatusBadGateway, "upstream_error", msg, nil} }
 func Validation(fields map[string]string) *Error {

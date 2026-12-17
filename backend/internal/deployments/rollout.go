@@ -167,13 +167,13 @@ func (w *Watcher) check(ctx context.Context, r db.ListDeployingRow) error {
 	now := w.now()
 	switch {
 	case state == RolloutHealthy:
-		return transitionDeployment(ctx, w.store, w.log, d, StatusHealthy, db.TransitionDeploymentParams{FinishedAt: &now})
+		return transitionDeployment(ctx, w.store.Q, w.log, d, StatusHealthy, db.TransitionDeploymentParams{FinishedAt: &now})
 	case state == RolloutFailed:
 		msg := "Rollout failed: " + reason
-		return transitionDeployment(ctx, w.store, w.log, d, StatusFailed, db.TransitionDeploymentParams{Error: &msg, FinishedAt: &now})
+		return transitionDeployment(ctx, w.store.Q, w.log, d, StatusFailed, db.TransitionDeploymentParams{Error: &msg, FinishedAt: &now})
 	case d.DeployStartedAt != nil && now.Sub(*d.DeployStartedAt) > w.timeout:
 		msg := fmt.Sprintf("The rollout did not finish within %s. Last state: %s", w.timeout, reason)
-		return transitionDeployment(ctx, w.store, w.log, d, StatusFailed, db.TransitionDeploymentParams{Error: &msg, FinishedAt: &now})
+		return transitionDeployment(ctx, w.store.Q, w.log, d, StatusFailed, db.TransitionDeploymentParams{Error: &msg, FinishedAt: &now})
 	}
 	return nil
 }

@@ -41,9 +41,13 @@ type env struct {
 	gh     *fakeActions        // fake GitHub Actions API
 	syncer *deployments.Syncer // the same syncer the background loop uses
 	store  *database.Store
+	kube   *fakeCluster // what the API handlers see as the cluster
 }
 
-func setup(t *testing.T, gh github.OAuth) *env {
+func setup(t *testing.T, gh github.OAuth) *env { t.Helper(); return setupWith(t, gh, true) }
+
+// setupWith(…, false) starts the API without any cluster access.
+func setupWith(t *testing.T, gh github.OAuth, withCluster bool) *env {
 	t.Helper()
 	dbURL := os.Getenv("TEST_DATABASE_URL")
 	if dbURL == "" {
@@ -74,10 +78,15 @@ func setup(t *testing.T, gh github.OAuth) *env {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	actions := newFakeActions(t)
 	syncer := deployments.NewSyncer(store, auth.NewTokens(store, cipher, gh), github.NewActionsClient(actions.url()), logger)
-	h := server.New(server.Deps{Config: cfg, Store: store, Cipher: cipher, GitHub: gh, Syncer: syncer, Logger: logger})
+	cluster := newFakeCluster()
+	deps := server.Deps{Config: cfg, Store: store, Cipher: cipher, GitHub: gh, Syncer: syncer, Logger: logger}
+	if withCluster {
+		deps.Kube = cluster
+	}
+	h := server.New(deps)
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
-	return &env{router: h, t: t, srv: srv, pool: pool, cipher: cipher, gh: actions, syncer: syncer, store: store}
+	return &env{router: h, t: t, srv: srv, pool: pool, cipher: cipher, gh: actions, syncer: syncer, store: store, kube: cluster}
 }
 
 // client is one browser: its own cookie jar, no automatic redirects.

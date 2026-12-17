@@ -31,6 +31,7 @@ type Deployment struct {
 	UpdatedAt       time.Time
 	GitopsCommitSha *string
 	DeployStartedAt *time.Time
+	RollbackOf      *uuid.UUID
 }
 
 type GithubToken struct {
