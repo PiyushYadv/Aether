@@ -21,8 +21,10 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"aether/internal/auth"
 	"aether/internal/config"
 	"aether/internal/database"
+	"aether/internal/deployments"
 	"aether/internal/github"
 	"aether/internal/platform/crypto"
 	"aether/internal/server"
@@ -36,6 +38,8 @@ type env struct {
 	srv    *httptest.Server
 	pool   *pgxpool.Pool
 	cipher *crypto.Cipher
+	gh     *fakeActions        // fake GitHub Actions API
+	syncer *deployments.Syncer // the same syncer the background loop uses
 }
 
 func setup(t *testing.T, gh github.OAuth) *env {
@@ -65,13 +69,14 @@ func setup(t *testing.T, gh github.OAuth) *env {
 		Env: "development", AppOrigin: origin, DevLogin: true, SessionTTL: time.Hour, TrustProxyHeaders: true,
 		EncryptionKey: key,
 	}
-	h := server.New(server.Deps{
-		Config: cfg, Store: database.NewStore(pool), Cipher: cipher, GitHub: gh,
-		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
-	})
+	store := database.NewStore(pool)
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	actions := newFakeActions(t)
+	syncer := deployments.NewSyncer(store, auth.NewTokens(store, cipher, gh), github.NewActionsClient(actions.url()), logger)
+	h := server.New(server.Deps{Config: cfg, Store: store, Cipher: cipher, GitHub: gh, Syncer: syncer, Logger: logger})
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
-	return &env{router: h, t: t, srv: srv, pool: pool, cipher: cipher}
+	return &env{router: h, t: t, srv: srv, pool: pool, cipher: cipher, gh: actions, syncer: syncer}
 }
 
 // client is one browser: its own cookie jar, no automatic redirects.

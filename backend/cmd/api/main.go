@@ -11,8 +11,10 @@ import (
 	"syscall"
 	"time"
 
+	"aether/internal/auth"
 	"aether/internal/config"
 	"aether/internal/database"
+	"aether/internal/deployments"
 	"aether/internal/github"
 	"aether/internal/platform/crypto"
 	"aether/internal/platform/logging"
@@ -65,7 +67,13 @@ func run() error {
 		log.Warn("development login is ENABLED; never use this configuration outside a laptop")
 	}
 
-	// Background loop: one goroutine with a ticker. Step S2 adds the GitHub poller the same way.
+	// The project owner's GitHub token reads workflow runs. Without a GitHub App
+	// configured nobody has a token, and the poller records that on each project.
+	tokens := auth.NewTokens(store, cipher, gh)
+	syncer := deployments.NewSyncer(store, tokens, github.NewActionsClient(cfg.GitHub.APIBaseURL), log)
+
+	// Background loops: goroutines with a ticker, stopped by ctx on shutdown.
+	go every(ctx, cfg.SyncInterval, syncer.SyncAll)
 	go every(ctx, time.Hour, func(ctx context.Context) {
 		n, err := store.Q.DeleteExpiredSessions(ctx)
 		if err != nil {
@@ -77,7 +85,7 @@ func run() error {
 
 	srv := &http.Server{
 		Addr:              cfg.HTTPAddr,
-		Handler:           server.New(server.Deps{Config: cfg, Store: store, Cipher: cipher, GitHub: gh, Logger: log}),
+		Handler:           server.New(server.Deps{Config: cfg, Store: store, Cipher: cipher, GitHub: gh, Syncer: syncer, Logger: log}),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      60 * time.Second,

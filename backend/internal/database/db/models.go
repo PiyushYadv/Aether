@@ -11,6 +11,26 @@ import (
 	"github.com/google/uuid"
 )
 
+type Deployment struct {
+	ID             uuid.UUID
+	ProjectID      uuid.UUID
+	Kind           string
+	Status         string
+	CommitSha      string
+	CommitMessage  string
+	CommitAuthor   string
+	Image          string
+	WorkflowRunID  *int64
+	RunAttempt     int32
+	WorkflowRunUrl *string
+	Error          *string
+	StartedAt      *time.Time
+	BuiltAt        *time.Time
+	FinishedAt     *time.Time
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
+}
+
 type GithubToken struct {
 	UserID           uuid.UUID
 	AccessTokenEnc   []byte
@@ -37,6 +57,9 @@ type Project struct {
 	Namespace       string
 	CreatedAt       time.Time
 	UpdatedAt       time.Time
+	TestCommand     string
+	LastSyncedAt    *time.Time
+	SyncError       *string
 }
 
 type Session struct {

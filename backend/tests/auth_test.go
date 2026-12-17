@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"aether/internal/github"
 )
@@ -97,6 +98,17 @@ type fakeGitHub struct {
 	challenge   string
 	redirectURI string
 	user        github.User
+	refreshes   int
+}
+
+// Refresh behaves like GitHub: the refresh token is single-use and a new pair comes back.
+func (f *fakeGitHub) Refresh(_ context.Context, refresh string) (github.Token, error) {
+	if refresh != "ghr_fakerefresh" {
+		return github.Token{}, github.ErrBadCode
+	}
+	f.refreshes++
+	exp := time.Now().Add(8 * time.Hour)
+	return github.Token{AccessToken: "ghu_refreshedtoken", RefreshToken: "ghr_rotated", AccessExpiresAt: &exp}, nil
 }
 
 func (f *fakeGitHub) AuthorizeURL(state, challenge, redirectURI string) string {
@@ -113,7 +125,7 @@ func (f *fakeGitHub) Exchange(_ context.Context, code, verifier, redirectURI str
 }
 
 func (f *fakeGitHub) GetUser(_ context.Context, token string) (github.User, error) {
-	if token != "ghu_faketokenvalue000000000000" {
+	if token != "ghu_faketokenvalue000000000000" && token != "ghu_refreshedtoken" {
 		return github.User{}, errors.New("bad token")
 	}
 	return f.user, nil

@@ -1,13 +1,15 @@
 "use client";
 
-import { Pencil, Rocket, Trash2 } from "lucide-react";
+import { Pencil, Trash2 } from "lucide-react";
 import { useParams, useRouter } from "next/navigation";
 import { useState } from "react";
 import { toast } from "sonner";
 
+import { DeploymentsCard } from "@/components/app/deployments-card";
 import { ProjectForm } from "@/components/app/project-form";
 import { ProjectHeader } from "@/components/app/project-header";
-import { EmptyState, ErrorState } from "@/components/app/states";
+import { ErrorState } from "@/components/app/states";
+import { WorkflowSetup } from "@/components/app/workflow-setup";
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -24,7 +26,7 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ApiError, errorMessage } from "@/lib/api";
 import { cpu, formatDateTime, mem } from "@/lib/format";
-import { useDeleteProject, useProject, useUpdateProject } from "@/lib/queries";
+import { useDeleteProject, useDeployments, useProject, useUpdateProject } from "@/lib/queries";
 import type { Project } from "@/lib/types";
 
 export default function ProjectPage() {
@@ -33,6 +35,7 @@ export default function ProjectPage() {
   const project = useProject(projectId);
   const update = useUpdateProject(projectId);
   const del = useDeleteProject(projectId);
+  const deployments = useDeployments(projectId);
   const [editing, setEditing] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [confirmText, setConfirmText] = useState("");
@@ -53,18 +56,12 @@ export default function ProjectPage() {
         }
       />
 
-      <Card>
-        <CardHeader>
-          <CardTitle>Deployments</CardTitle>
-          <CardDescription>Builds from GitHub Actions and their rollout to Kubernetes.</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <EmptyState icon={Rocket} title="Not deployed yet" className="py-10">
-            This project has never been deployed, so there is no running version to show. Deployment history appears here once GitHub Actions builds are
-            connected.
-          </EmptyState>
-        </CardContent>
-      </Card>
+      {p ? <DeploymentsCard project={p} /> : <Skeleton className="h-48" />}
+
+      {p && deployments.data && (
+        // Open by default until the first build shows up: committing it is the next step.
+        <WorkflowSetup key={p.updated_at} project={p} defaultOpen={deployments.data.deployments.length === 0} />
+      )}
 
       <div className="grid gap-4 lg:grid-cols-2">
         <SettingsCard
@@ -73,6 +70,7 @@ export default function ProjectPage() {
           project={p}
           rows={(x) => [
             ["Branch", x.branch],
+            ["Test command", x.test_command],
             ["Dockerfile", x.dockerfile_path],
             ["Build context", x.build_context],
             ["Image", `ghcr.io/${x.repo_full_name.toLowerCase()}:<commit>`],

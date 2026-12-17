@@ -21,6 +21,7 @@ export const emptyProject: ProjectInput = {
   replicas: 1,
   cpu_millicores: 250,
   memory_mib: 256,
+  test_command: "go test ./...",
 };
 
 const numeric = ["port", "replicas", "cpu_millicores", "memory_mib"] as const;
@@ -59,6 +60,7 @@ export function ProjectForm({ initial = emptyProject, mode, fieldErrors = {}, pe
       replicas: v.replicas,
       cpu_millicores: v.cpu_millicores,
       memory_mib: v.memory_mib,
+      test_command: v.test_command,
     };
     for (const k of numeric) out[k] = Number(v[k]);
     if (mode === "create") {
@@ -100,6 +102,8 @@ export function ProjectForm({ initial = emptyProject, mode, fieldErrors = {}, pe
           <Input id="build_context" value={v.build_context} onChange={(e) => set("build_context", e.target.value)} className="font-mono" aria-invalid={!!fieldErrors.build_context} />)}
         {field("port", "Container port", "The port your app listens on.",
           <Input id="port" type="number" min={1} max={65535} value={v.port} onChange={(e) => set("port", Number(e.target.value))} aria-invalid={!!fieldErrors.port} />)}
+        {field("test_command", "Test command", "Runs in GitHub Actions before every build. If it fails, nothing is built or deployed.",
+          <Input id="test_command" value={v.test_command} onChange={(e) => set("test_command", e.target.value)} className="font-mono" aria-invalid={!!fieldErrors.test_command} />)}
         {field("health_check_path", "Health check path", "Used for readiness and liveness probes.",
           <Input id="health_check_path" value={v.health_check_path} onChange={(e) => set("health_check_path", e.target.value)} className="font-mono" aria-invalid={!!fieldErrors.health_check_path} />)}
       </fieldset>

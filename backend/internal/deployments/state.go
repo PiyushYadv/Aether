@@ -26,6 +26,7 @@ type Status string
 
 const (
 	StatusBuilding  Status = "building"
+	StatusBuilt     Status = "built"
 	StatusDeploying Status = "deploying"
 	StatusHealthy   Status = "healthy"
 	StatusFailed    Status = "failed"
@@ -43,7 +44,8 @@ var ErrInvalidTransition = errors.New("invalid deployment status change")
 // next lists the only legal moves. Anything else (going backwards, leaving a finished
 // deployment) is refused, so a late or repeated update cannot rewrite history.
 var next = map[Status][]Status{
-	StatusBuilding:  {StatusDeploying, StatusFailed},
+	StatusBuilding:  {StatusBuilt, StatusFailed},
+	StatusBuilt:     {StatusDeploying, StatusFailed},
 	StatusDeploying: {StatusHealthy, StatusFailed},
 }
 

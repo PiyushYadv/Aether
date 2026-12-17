@@ -7,12 +7,49 @@ Plan: [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md). The larger original desi
 | Step | Status |
 |---|---|
 | S1. Simplify the foundation | ✅ 2026-12-17 |
-| S2. CI (example app, workflow, GitHub poller, deployment history) | 🔜 next |
-| S3. CD with GitOps (Kind, Argo CD, Helm chart, rollout watching) | 🔜 |
+| S2. CI (example app, workflow, GitHub poller, deployment history) | ✅ 2026-12-17, verified live on GitHub |
+| S3. CD with GitOps (Kind, Argo CD, Helm chart, rollout watching) | 🔜 next |
 | S4. Operate (status, logs, rollback, health checks) | 🔜 |
 | S5. Monitor (Prometheus, Grafana) | 🔜 |
 | S6. Cloud with Terraform (optional, approval required) | 🔜 |
 | S7. Polish | 🔜 |
+
+## S2. CI ✅
+
+| Item | Status | Verified by |
+|---|---|---|
+| `examples/hello-go`: Go service with `/` and `/healthz`, tests, multi-stage distroless Dockerfile | ✅ | `go test` (3 tests); `docker build` (14 MB image) and `curl` of both endpoints on the running container; CI job added |
+| Workflow generator: `test` job, then `build` (`needs: test`) pushing `ghcr.io/<owner>/<repo>:<sha>` | ✅ | `workflow_test.go` (structure, build needs test, only build may write packages, user values stay quoted and cannot add keys); `actionlint` 1.7.7 on a normal and a deliberately tricky rendering: no problems |
+| Project `test_command` setting, validated (one line, no `${{ }}`) | ✅ | `TestValidTestCommand`, `TestWorkflowEndpoint` |
+| GitHub Actions API client | ✅ | `TestActionsClient` against an httptest server (auth header, branch filter, 401/404 handling) |
+| Poller: background loop every `SYNC_INTERVAL` (20 s) + "Check now" | ✅ against a fake GitHub API | `TestBuildsBecomeDeployments`: ignores old runs, other events and branches; in-progress run → `building`; success → `built`; test failure → `failed` "Tests failed…"; cancelled → `failed`; idempotent on repeat; re-run on GitHub = new deployment, the failed attempt stays failed. `TestBuildingDeploymentsAreNotForgotten`, `TestBackgroundSync`. Mutation check: treating any finished run as success makes the test fail. |
+| Problems shown in plain words, not hidden (no GitHub sign-in, workflow missing, GitHub unreachable) | ✅ | `TestSyncProblemsAreShown`; browser: dev account sees "Sign in with GitHub so Aether can read this repository's builds." |
+| Expired GitHub token refreshed once under a row lock, stored encrypted | ✅ | `TestExpiredTokenIsRefreshed` |
+| Deployments private to the project owner | ✅ | `TestDeploymentsArePrivate` |
+| Dashboard: deployment history (status, commit, author, measured duration, failure reason, link to GitHub logs), sync status, "Check now", workflow panel with Copy and Download | ✅ | `deployments-card.test.tsx` (rendering with fixture data), production build, lint, `tsc`; browser walkthrough of the dev-account path. Copy is blocked by the embedded browser's clipboard policy; the fallback message showed, and Download was added. |
+| **Live run against real GitHub** | ✅ 2026-12-17 | See "Live check" below |
+
+### Live check (real GitHub, 2026-12-17)
+
+Repository `PiyushYadv/hello-go` (public), GitHub App with Actions read and Contents read/write,
+Aether running locally with `docker compose`.
+
+| Step | Result |
+|---|---|
+| Sign in with GitHub | Signed in as the real account; the stored access token is ciphertext (no `ghu_` text in the column), with a refresh token |
+| "Check now" before the workflow existed | Real GitHub 404, shown as "GitHub can't find .github/workflows/aether.yml…" |
+| Push `2492ee2` (adds the generated workflow) | Background poller recorded the run 26 s after the push; dashboard showed **Building**; `test` and `build` succeeded; Aether moved it to **Built**. Build time 86 s (GitHub timestamps). Image `ghcr.io/piyushyadv/hello-go:2492ee2…` is publicly pullable. |
+| Push `886c84a` (test broken on purpose) | `test` failed, GitHub skipped `build`; Aether recorded **Failed**, "Tests failed, so no image was built. Nothing was deployed." (24 s). No image exists for that SHA. |
+| Push `a694772` (revert) | **Built** (75 s), image pullable |
+| API log during the check | No warnings or errors |
+
+Note: a failed deployment row still stores the image name it would have had; the dashboard does
+not show it, and S3 only deploys `built` rows.
+
+### Test totals (last run)
+
+- Go: 7 unit-test packages + 21 integration tests against real PostgreSQL 17, all passing with `-race`.
+- Frontend: 21 tests in 4 files, all passing.
 
 ## S1. Simplify the foundation ✅
 
@@ -40,12 +77,4 @@ environments per project, encrypted variables, the audit log, the Asynq worker a
 "Unknown field id" because the form sent the whole project object and the API rejects unknown
 fields. The form now sends only editable fields. A component test checks the exact payload keys.
 
-### Test totals (last run)
-
-- Go: 7 unit-test packages + 15 integration tests against real PostgreSQL 17, all passing with `-race`.
-- Frontend: 15 tests in 3 files, all passing.
-
-### Deliberately not shown yet
-
-The project page's **Deployments** card shows "Not deployed yet". There is no deployment data
-until S2, and the dashboard never shows made-up numbers.
+At the end of S1: 15 integration tests and 15 frontend tests, all passing.

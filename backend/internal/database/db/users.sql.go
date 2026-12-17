@@ -12,12 +12,41 @@ import (
 	"github.com/google/uuid"
 )
 
+const deleteGitHubToken = `-- name: DeleteGitHubToken :exec
+DELETE FROM github_tokens WHERE user_id = $1
+`
+
+func (q *Queries) DeleteGitHubToken(ctx context.Context, userID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, deleteGitHubToken, userID)
+	return err
+}
+
 const getGitHubToken = `-- name: GetGitHubToken :one
 SELECT user_id, access_token_enc, refresh_token_enc, access_expires_at, refresh_expires_at, updated_at FROM github_tokens WHERE user_id = $1
 `
 
 func (q *Queries) GetGitHubToken(ctx context.Context, userID uuid.UUID) (GithubToken, error) {
 	row := q.db.QueryRow(ctx, getGitHubToken, userID)
+	var i GithubToken
+	err := row.Scan(
+		&i.UserID,
+		&i.AccessTokenEnc,
+		&i.RefreshTokenEnc,
+		&i.AccessExpiresAt,
+		&i.RefreshExpiresAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const getGitHubTokenForUpdate = `-- name: GetGitHubTokenForUpdate :one
+SELECT user_id, access_token_enc, refresh_token_enc, access_expires_at, refresh_expires_at, updated_at FROM github_tokens WHERE user_id = $1 FOR UPDATE
+`
+
+// The row lock serialises refreshes: GitHub refresh tokens are single-use, so two
+// concurrent refreshes would make one of them fail.
+func (q *Queries) GetGitHubTokenForUpdate(ctx context.Context, userID uuid.UUID) (GithubToken, error) {
+	row := q.db.QueryRow(ctx, getGitHubTokenForUpdate, userID)
 	var i GithubToken
 	err := row.Scan(
 		&i.UserID,

@@ -1,7 +1,5 @@
-// Package github talks to GitHub. In Phase 1 that is the user-authorization (OAuth)
-// half of the GitHub App: exchanging a code for a user-to-server token and reading
-// the signed-in user's profile. Installation tokens, repositories and webhooks are
-// added in Phase 2.
+// Package github talks to GitHub: signing users in (oauth.go) and reading GitHub
+// Actions workflow runs with the signed-in user's token (actions.go).
 package github
 
 import (
@@ -22,6 +20,9 @@ type OAuth interface {
 	AuthorizeURL(state, codeChallenge, redirectURI string) string
 	Exchange(ctx context.Context, code, codeVerifier, redirectURI string) (Token, error)
 	GetUser(ctx context.Context, accessToken string) (User, error)
+	// Refresh trades a refresh token for a new token pair. GitHub refresh tokens are
+	// single-use, so callers must serialise refreshes per user.
+	Refresh(ctx context.Context, refreshToken string) (Token, error)
 }
 
 type Token struct {
@@ -70,13 +71,25 @@ func (c *OAuthClient) AuthorizeURL(state, codeChallenge, redirectURI string) str
 var ErrBadCode = errors.New("github: authorization code rejected")
 
 func (c *OAuthClient) Exchange(ctx context.Context, code, codeVerifier, redirectURI string) (Token, error) {
-	form := url.Values{
+	return c.tokenRequest(ctx, url.Values{
 		"client_id":     {c.ClientID},
 		"client_secret": {c.ClientSecret},
 		"code":          {code},
 		"redirect_uri":  {redirectURI},
 		"code_verifier": {codeVerifier},
-	}
+	})
+}
+
+func (c *OAuthClient) Refresh(ctx context.Context, refreshToken string) (Token, error) {
+	return c.tokenRequest(ctx, url.Values{
+		"client_id":     {c.ClientID},
+		"client_secret": {c.ClientSecret},
+		"grant_type":    {"refresh_token"},
+		"refresh_token": {refreshToken},
+	})
+}
+
+func (c *OAuthClient) tokenRequest(ctx context.Context, form url.Values) (Token, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.WebBaseURL+"/login/oauth/access_token", strings.NewReader(form.Encode()))
 	if err != nil {
 		return Token{}, err

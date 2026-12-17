@@ -25,12 +25,15 @@ Basic, explainable controls. Each one lists the test that proves it.
 | Brute force or abuse of sign-in | 30 requests/min per IP on `/auth/*`, 600/min per user elsewhere, `429` + `Retry-After` | `TestRateLimitOnAuthRoutes` |
 | Malformed or malicious input | Strict JSON (unknown fields → 400, 1 MiB limit), allow-list regexes, no `..` in paths, DB `CHECK` constraints as a second line | `TestProjectInputValidation`, `validate_test.go` |
 | Dev login left on in production | Config refuses `AUTH_DEV_LOGIN=true` unless `AETHER_ENV=development`; the route is not even registered otherwise | config validation |
+| Untrusted repository code | Tests and builds run on GitHub's runners, never in Aether. Aether only reads run results. | design; `sync.go` only calls read endpoints |
+| Workflow injection through project settings | Values are JSON-quoted into the YAML; the test command must be one line without `${{ }}` | `TestWorkflowQuotesUserValues`, `TestValidTestCommand`, actionlint |
+| Failed tests reaching production | `build` job `needs: test`; Aether never moves `failed` forward and only records success when GitHub says `success` | `TestWorkflowStructure`, `TestBuildsBecomeDeployments` (mutation-checked) |
+| Over-broad CI permissions | Workflow default `contents: read`; only the build job gets `packages: write` | `TestWorkflowStructure` |
+| Token used after it expired | Refreshed under `SELECT … FOR UPDATE` (refresh tokens are single-use); new pair stored encrypted | `TestExpiredTokenIsRefreshed` |
 | Container escape / privilege | API image is distroless, runs as non-root (uid 65532), no shell | `backend/Dockerfile` |
 
 ## Rules for later steps (from the plan)
 
-- A failed test or build is never deployed (S2): the workflow pushes an image only after tests
-  pass, and Aether deploys only successful runs.
 - No secret values in the GitOps repository (S3).
 - Aether's Kubernetes access is read-only (pods, logs, events, Argo CD Applications); only Argo CD
   changes the cluster (S3).

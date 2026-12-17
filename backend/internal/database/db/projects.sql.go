@@ -14,9 +14,9 @@ import (
 const createProject = `-- name: CreateProject :one
 
 INSERT INTO projects (id, owner_id, slug, name, repo_full_name, branch, dockerfile_path, build_context,
-                      port, health_check_path, replicas, cpu_millicores, memory_mib, namespace)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
-RETURNING id, owner_id, slug, name, repo_full_name, branch, dockerfile_path, build_context, port, health_check_path, replicas, cpu_millicores, memory_mib, namespace, created_at, updated_at
+                      port, health_check_path, replicas, cpu_millicores, memory_mib, namespace, test_command)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+RETURNING id, owner_id, slug, name, repo_full_name, branch, dockerfile_path, build_context, port, health_check_path, replicas, cpu_millicores, memory_mib, namespace, created_at, updated_at, test_command, last_synced_at, sync_error
 `
 
 type CreateProjectParams struct {
@@ -34,6 +34,7 @@ type CreateProjectParams struct {
 	CpuMillicores   int32
 	MemoryMib       int32
 	Namespace       string
+	TestCommand     string
 }
 
 // Every query takes owner_id: a user can only ever read or change their own projects.
@@ -53,6 +54,7 @@ func (q *Queries) CreateProject(ctx context.Context, arg CreateProjectParams) (P
 		arg.CpuMillicores,
 		arg.MemoryMib,
 		arg.Namespace,
+		arg.TestCommand,
 	)
 	var i Project
 	err := row.Scan(
@@ -72,6 +74,9 @@ func (q *Queries) CreateProject(ctx context.Context, arg CreateProjectParams) (P
 		&i.Namespace,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.TestCommand,
+		&i.LastSyncedAt,
+		&i.SyncError,
 	)
 	return i, err
 }
@@ -94,7 +99,7 @@ func (q *Queries) DeleteProject(ctx context.Context, arg DeleteProjectParams) (i
 }
 
 const getProject = `-- name: GetProject :one
-SELECT id, owner_id, slug, name, repo_full_name, branch, dockerfile_path, build_context, port, health_check_path, replicas, cpu_millicores, memory_mib, namespace, created_at, updated_at FROM projects WHERE id = $1 AND owner_id = $2
+SELECT id, owner_id, slug, name, repo_full_name, branch, dockerfile_path, build_context, port, health_check_path, replicas, cpu_millicores, memory_mib, namespace, created_at, updated_at, test_command, last_synced_at, sync_error FROM projects WHERE id = $1 AND owner_id = $2
 `
 
 type GetProjectParams struct {
@@ -122,12 +127,15 @@ func (q *Queries) GetProject(ctx context.Context, arg GetProjectParams) (Project
 		&i.Namespace,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.TestCommand,
+		&i.LastSyncedAt,
+		&i.SyncError,
 	)
 	return i, err
 }
 
 const listProjects = `-- name: ListProjects :many
-SELECT id, owner_id, slug, name, repo_full_name, branch, dockerfile_path, build_context, port, health_check_path, replicas, cpu_millicores, memory_mib, namespace, created_at, updated_at FROM projects WHERE owner_id = $1 ORDER BY created_at DESC
+SELECT id, owner_id, slug, name, repo_full_name, branch, dockerfile_path, build_context, port, health_check_path, replicas, cpu_millicores, memory_mib, namespace, created_at, updated_at, test_command, last_synced_at, sync_error FROM projects WHERE owner_id = $1 ORDER BY created_at DESC
 `
 
 func (q *Queries) ListProjects(ctx context.Context, ownerID uuid.UUID) ([]Project, error) {
@@ -156,6 +164,54 @@ func (q *Queries) ListProjects(ctx context.Context, ownerID uuid.UUID) ([]Projec
 			&i.Namespace,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.TestCommand,
+			&i.LastSyncedAt,
+			&i.SyncError,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listProjectsToSync = `-- name: ListProjectsToSync :many
+SELECT p.id, p.owner_id, p.slug, p.name, p.repo_full_name, p.branch, p.dockerfile_path, p.build_context, p.port, p.health_check_path, p.replicas, p.cpu_millicores, p.memory_mib, p.namespace, p.created_at, p.updated_at, p.test_command, p.last_synced_at, p.sync_error FROM projects p JOIN github_tokens t ON t.user_id = p.owner_id ORDER BY p.created_at
+`
+
+// Projects whose owner signed in with GitHub: only they have a token to read builds with.
+func (q *Queries) ListProjectsToSync(ctx context.Context) ([]Project, error) {
+	rows, err := q.db.Query(ctx, listProjectsToSync)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Project{}
+	for rows.Next() {
+		var i Project
+		if err := rows.Scan(
+			&i.ID,
+			&i.OwnerID,
+			&i.Slug,
+			&i.Name,
+			&i.RepoFullName,
+			&i.Branch,
+			&i.DockerfilePath,
+			&i.BuildContext,
+			&i.Port,
+			&i.HealthCheckPath,
+			&i.Replicas,
+			&i.CpuMillicores,
+			&i.MemoryMib,
+			&i.Namespace,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.TestCommand,
+			&i.LastSyncedAt,
+			&i.SyncError,
 		); err != nil {
 			return nil, err
 		}
@@ -183,12 +239,27 @@ func (q *Queries) ProjectSlugExists(ctx context.Context, arg ProjectSlugExistsPa
 	return exists, err
 }
 
+const setProjectSyncResult = `-- name: SetProjectSyncResult :exec
+UPDATE projects SET last_synced_at = now(), sync_error = $2 WHERE id = $1
+`
+
+type SetProjectSyncResultParams struct {
+	ID        uuid.UUID
+	SyncError *string
+}
+
+func (q *Queries) SetProjectSyncResult(ctx context.Context, arg SetProjectSyncResultParams) error {
+	_, err := q.db.Exec(ctx, setProjectSyncResult, arg.ID, arg.SyncError)
+	return err
+}
+
 const updateProject = `-- name: UpdateProject :one
 UPDATE projects
 SET name = $3, branch = $4, dockerfile_path = $5, build_context = $6, port = $7,
-    health_check_path = $8, replicas = $9, cpu_millicores = $10, memory_mib = $11, updated_at = now()
+    health_check_path = $8, replicas = $9, cpu_millicores = $10, memory_mib = $11, test_command = $12,
+    updated_at = now()
 WHERE id = $1 AND owner_id = $2
-RETURNING id, owner_id, slug, name, repo_full_name, branch, dockerfile_path, build_context, port, health_check_path, replicas, cpu_millicores, memory_mib, namespace, created_at, updated_at
+RETURNING id, owner_id, slug, name, repo_full_name, branch, dockerfile_path, build_context, port, health_check_path, replicas, cpu_millicores, memory_mib, namespace, created_at, updated_at, test_command, last_synced_at, sync_error
 `
 
 type UpdateProjectParams struct {
@@ -203,6 +274,7 @@ type UpdateProjectParams struct {
 	Replicas        int32
 	CpuMillicores   int32
 	MemoryMib       int32
+	TestCommand     string
 }
 
 func (q *Queries) UpdateProject(ctx context.Context, arg UpdateProjectParams) (Project, error) {
@@ -218,6 +290,7 @@ func (q *Queries) UpdateProject(ctx context.Context, arg UpdateProjectParams) (P
 		arg.Replicas,
 		arg.CpuMillicores,
 		arg.MemoryMib,
+		arg.TestCommand,
 	)
 	var i Project
 	err := row.Scan(
@@ -237,6 +310,9 @@ func (q *Queries) UpdateProject(ctx context.Context, arg UpdateProjectParams) (P
 		&i.Namespace,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.TestCommand,
+		&i.LastSyncedAt,
+		&i.SyncError,
 	)
 	return i, err
 }

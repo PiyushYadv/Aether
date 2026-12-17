@@ -35,6 +35,8 @@ type Config struct {
 	SessionTTL        time.Duration
 	TrustProxyHeaders bool
 	MigrateOnStart    bool
+	// SyncInterval is how often Aether polls GitHub Actions for new runs.
+	SyncInterval time.Duration
 }
 
 func (c Config) IsDevelopment() bool { return c.Env == "development" }
@@ -73,6 +75,11 @@ func Load() (Config, error) {
 		},
 	}
 
+	if d, err := time.ParseDuration(get("SYNC_INTERVAL", "20s")); err != nil || d < 5*time.Second {
+		errs = append(errs, errors.New("SYNC_INTERVAL must be a duration of at least 5s, e.g. 20s"))
+	} else {
+		c.SyncInterval = d
+	}
 	if c.Env != "development" && c.Env != "production" {
 		errs = append(errs, fmt.Errorf("AETHER_ENV must be development or production, got %q", c.Env))
 	}

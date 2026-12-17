@@ -32,3 +32,11 @@ export function slugify(s: string): string {
     .replace(/-+$/, "");
   return out;
 }
+
+// formatDuration renders a measured time span: "45s", "3m 12s", "1h 4m".
+export function formatDuration(fromIso: string, toIso: string): string {
+  const secs = Math.max(0, Math.round((new Date(toIso).getTime() - new Date(fromIso).getTime()) / 1000));
+  if (secs < 60) return `${secs}s`;
+  if (secs < 3600) return `${Math.floor(secs / 60)}m ${secs % 60}s`;
+  return `${Math.floor(secs / 3600)}h ${Math.floor((secs % 3600) / 60)}m`;
+}

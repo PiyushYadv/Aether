@@ -5,6 +5,7 @@ package projects
 import (
 	"regexp"
 	"strings"
+	"unicode"
 )
 
 var (
@@ -51,6 +52,22 @@ func validRelPath(p string, allowDot bool) bool {
 	return true
 }
 
+// validTestCommand accepts one line of shell for the workflow's test job. It runs on
+// the user's own GitHub runner, so the point is not to restrict what it does but to
+// keep the generated YAML well-formed: no line breaks or control characters, and no
+// "${{" (a GitHub expression, which would be evaluated before the shell sees it).
+func validTestCommand(c string) bool {
+	if c == "" || len(c) > 500 || strings.Contains(c, "${{") {
+		return false
+	}
+	for _, r := range c {
+		if unicode.IsControl(r) {
+			return false
+		}
+	}
+	return true
+}
+
 // Slugify turns a display name into a DNS-label-safe slug (lowercase letters, digits and
 // single hyphens, at most 30 characters), because it becomes part of a namespace name.
 func Slugify(s string) string {
@@ -89,6 +106,7 @@ type projectInput struct {
 	Replicas        int32  `json:"replicas"`
 	CPUMillicores   int32  `json:"cpu_millicores"`
 	MemoryMiB       int32  `json:"memory_mib"`
+	TestCommand     string `json:"test_command"`
 }
 
 func (in *projectInput) normalize() {
@@ -99,6 +117,7 @@ func (in *projectInput) normalize() {
 	in.DockerfilePath = strings.TrimPrefix(strings.TrimSpace(in.DockerfilePath), "./")
 	in.BuildContext = strings.TrimSpace(in.BuildContext)
 	in.HealthCheckPath = strings.TrimSpace(in.HealthCheckPath)
+	in.TestCommand = strings.TrimSpace(in.TestCommand)
 	def := func(p *string, v string) {
 		if *p == "" {
 			*p = v
@@ -108,6 +127,7 @@ func (in *projectInput) normalize() {
 	def(&in.DockerfilePath, "Dockerfile")
 	def(&in.BuildContext, ".")
 	def(&in.HealthCheckPath, "/healthz")
+	def(&in.TestCommand, "go test ./...")
 	defInt := func(p *int32, v int32) {
 		if *p == 0 {
 			*p = v
@@ -132,6 +152,7 @@ func (in projectInput) validate(creating bool) fieldErrors {
 	f.check(healthPattern.MatchString(in.HealthCheckPath), "health_check_path", "must be a path starting with /")
 	f.check(in.Replicas >= 1 && in.Replicas <= 5, "replicas", "must be between 1 and 5")
 	f.check(in.CPUMillicores >= 50 && in.CPUMillicores <= 2000, "cpu_millicores", "must be between 50 and 2000 (0.05-2 CPU)")
+	f.check(validTestCommand(in.TestCommand), "test_command", "must be one line of up to 500 characters, without ${{ }} expressions")
 	f.check(in.MemoryMiB >= 64 && in.MemoryMiB <= 4096, "memory_mib", "must be between 64 and 4096 MiB")
 	return f
 }

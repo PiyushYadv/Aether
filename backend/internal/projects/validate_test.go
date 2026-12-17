@@ -42,7 +42,7 @@ func TestProjectInputValidation(t *testing.T) {
 	if f := in.validate(true); len(f) != 0 {
 		t.Fatalf("expected valid input, got %v", f)
 	}
-	if in.Branch != "main" || in.Replicas != 1 || in.CPUMillicores != 250 || in.MemoryMiB != 256 {
+	if in.Branch != "main" || in.TestCommand != "go test ./..." || in.Replicas != 1 || in.CPUMillicores != 250 || in.MemoryMiB != 256 {
 		t.Fatalf("defaults not applied: %+v", in)
 	}
 	bad := projectInput{Name: "", Slug: "Bad Slug", RepoFullName: "not-a-repo", Port: 70000, DockerfilePath: "../Dockerfile",
@@ -73,5 +73,18 @@ func TestNamespace(t *testing.T) {
 	}
 	if n := Namespace(id, strings.Repeat("a", maxSlugLen)); len(n) > 63 {
 		t.Errorf("namespace too long (%d): %s", len(n), n)
+	}
+}
+
+func TestValidTestCommand(t *testing.T) {
+	for _, ok := range []string{"go test ./...", "npm ci && npm test", `pytest -k "not slow"`} {
+		if !validTestCommand(ok) {
+			t.Errorf("%q should be valid", ok)
+		}
+	}
+	for _, bad := range []string{"", "go test\nrm -rf /", "echo ${{ secrets.GITHUB_TOKEN }}", "a\tb", strings.Repeat("x", 501)} {
+		if validTestCommand(bad) {
+			t.Errorf("%q should be invalid", bad)
+		}
 	}
 }

@@ -14,6 +14,7 @@ import (
 	"aether/internal/auth"
 	"aether/internal/config"
 	"aether/internal/database"
+	"aether/internal/deployments"
 	"aether/internal/github"
 	"aether/internal/platform/crypto"
 	"aether/internal/platform/httpx"
@@ -26,6 +27,7 @@ type Deps struct {
 	Store  *database.Store
 	Cipher *crypto.Cipher
 	GitHub github.OAuth // nil disables GitHub sign-in
+	Syncer *deployments.Syncer
 	Logger *slog.Logger
 }
 
@@ -33,8 +35,10 @@ func New(d Deps) chi.Router {
 	sessions := auth.NewSessions(d.Store, d.Config.SessionTTL, d.Config.CookieSecure())
 	authH := auth.NewHandler(d.Config, d.Store, sessions, d.GitHub, d.Cipher)
 	projH := projects.NewHandler(d.Store)
+	depH := deployments.NewHandler(d.Store, d.Syncer)
 	authLimit := ratelimit.New(30, time.Minute) // per IP: slows down guessing and abuse of sign-in
 	apiLimit := ratelimit.New(600, time.Minute) // per user: generous for a dashboard
+	syncLimit := ratelimit.New(10, time.Minute) // per user: each "Check now" calls GitHub
 	byUser := func(r *http.Request) string {
 		if u, ok := auth.UserFrom(r.Context()); ok {
 			return u.ID.String()
@@ -83,6 +87,10 @@ func New(d Deps) chi.Router {
 				r.Get("/", h(projH.Get))
 				r.Patch("/", h(projH.Update))
 				r.Delete("/", h(projH.Delete))
+				r.Get("/workflow", h(depH.Workflow))
+				r.Get("/deployments", h(depH.List))
+				r.With(syncLimit.Middleware(byUser)).Post("/deployments/sync", h(depH.Sync))
+				r.Get("/deployments/{deploymentID}", h(depH.Get))
 			})
 		})
 	})

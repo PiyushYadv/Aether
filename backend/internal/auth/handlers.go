@@ -164,21 +164,7 @@ func (h *Handler) signInGitHubUser(w http.ResponseWriter, r *http.Request, gu gi
 		if err != nil {
 			return err
 		}
-		aad := "github_token:" + u.ID.String()
-		access, err := h.cipher.EncryptString(tok.AccessToken, aad)
-		if err != nil {
-			return err
-		}
-		var refresh []byte
-		if tok.RefreshToken != "" {
-			if refresh, err = h.cipher.EncryptString(tok.RefreshToken, aad+":refresh"); err != nil {
-				return err
-			}
-		}
-		if err := q.UpsertGitHubToken(ctx, db.UpsertGitHubTokenParams{
-			UserID: u.ID, AccessTokenEnc: access, RefreshTokenEnc: refresh,
-			AccessExpiresAt: tok.AccessExpiresAt, RefreshExpiresAt: tok.RefreshExpiresAt,
-		}); err != nil {
+		if err := storeToken(ctx, q, h.cipher, u.ID, tok, nil); err != nil {
 			return err
 		}
 		return h.sessions.Create(ctx, q, w, r, u.ID)

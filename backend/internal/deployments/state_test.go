@@ -7,7 +7,8 @@ import (
 
 func TestTransitions(t *testing.T) {
 	allowed := [][2]Status{
-		{StatusBuilding, StatusDeploying}, {StatusBuilding, StatusFailed},
+		{StatusBuilding, StatusBuilt}, {StatusBuilding, StatusFailed},
+		{StatusBuilt, StatusDeploying}, {StatusBuilt, StatusFailed},
 		{StatusDeploying, StatusHealthy}, {StatusDeploying, StatusFailed},
 	}
 	for _, c := range allowed {
@@ -33,7 +34,7 @@ func TestInitialStatus(t *testing.T) {
 	if Initial(KindPush) != StatusBuilding || Initial(KindRollback) != StatusDeploying {
 		t.Fatal("pushes start building; rollbacks skip the build")
 	}
-	if !StatusHealthy.Finished() || !StatusFailed.Finished() || StatusDeploying.Finished() {
+	if !StatusHealthy.Finished() || !StatusFailed.Finished() || StatusDeploying.Finished() || StatusBuilt.Finished() {
 		t.Fatal("Finished is wrong")
 	}
 }

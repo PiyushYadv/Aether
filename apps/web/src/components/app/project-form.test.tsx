@@ -43,7 +43,7 @@ describe("ProjectForm", () => {
     const user = userEvent.setup();
     const onSubmit = vi.fn();
     // `initial` is a full Project from the API, with read-only fields the API would reject.
-    const project = { ...emptyProject, name: "Web", slug: "web", repo_full_name: "octo/web", id: "p1", namespace: "aether-web-abc123", created_at: "", updated_at: "" };
+    const project = { ...emptyProject, name: "Web", slug: "web", repo_full_name: "octo/web", id: "p1", namespace: "aether-web-abc123", last_synced_at: null, sync_error: null, created_at: "", updated_at: "" };
     render(<ProjectForm mode="edit" submitLabel="Save" initial={project} onSubmit={onSubmit} />);
     expect(screen.queryByLabelText("Slug")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Repository")).not.toBeInTheDocument();
@@ -52,7 +52,7 @@ describe("ProjectForm", () => {
     expect(sent).not.toHaveProperty("slug");
     expect(sent).not.toHaveProperty("repo_full_name");
     expect(Object.keys(sent).sort()).toEqual(
-      ["branch", "build_context", "cpu_millicores", "dockerfile_path", "health_check_path", "memory_mib", "name", "port", "replicas"],
+      ["branch", "build_context", "cpu_millicores", "dockerfile_path", "health_check_path", "memory_mib", "name", "port", "replicas", "test_command"],
     );
   });
 });

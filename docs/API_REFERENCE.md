@@ -22,7 +22,7 @@ The machine-readable contract is [`backend/api/openapi.yaml`](../backend/api/ope
 | 422 | Validation failed; `fields` says which |
 | 429 | Rate limited; see `Retry-After` |
 
-## Endpoints (step S1)
+## Endpoints
 
 | Method | Path | Notes |
 |---|---|---|
@@ -34,12 +34,16 @@ The machine-readable contract is [`backend/api/openapi.yaml`](../backend/api/ope
 | POST | `/auth/logout` | 204 |
 | GET | `/me` | Signed-in user |
 | GET | `/projects` | `{projects: [...]}`, newest first |
-| POST | `/projects` | Create. Required: `name`, `repo_full_name`, `port`. Defaults: branch `main`, Dockerfile `Dockerfile`, context `.`, health `/healthz`, 1 replica, 250 millicores, 256 MiB. `slug` is derived from the name if omitted. |
+| POST | `/projects` | Create. Required: `name`, `repo_full_name`, `port`. Defaults: branch `main`, test command `go test ./...`, Dockerfile `Dockerfile`, context `.`, health `/healthz`, 1 replica, 250 millicores, 256 MiB. `slug` is derived from the name if omitted. |
 | GET | `/projects/{id}` | |
 | PATCH | `/projects/{id}` | Send only what changes. `slug` and `repo_full_name` cannot change (422). |
 | DELETE | `/projects/{id}` | 204 |
+| GET | `/projects/{id}/workflow` | `{path, content, image_repository}`: the workflow YAML to commit |
+| GET | `/projects/{id}/deployments` | `{deployments, last_synced_at, sync_error}`, 50 newest first |
+| POST | `/projects/{id}/deployments/sync` | Check GitHub now; same response. Fixable problems come back in `sync_error`, not as an HTTP error. 10/min per user. |
+| GET | `/projects/{id}/deployments/{deploymentID}` | One deployment |
 
-Routes for later steps (deployments, rollback, status, logs, metrics) are listed in
+Routes for later steps (rollback, status, logs, metrics) are listed in
 [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md#6-api-all-under-apiv1-json-session-cookie).
 
 Example:

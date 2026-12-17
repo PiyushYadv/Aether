@@ -49,27 +49,31 @@ func (h *Handler) Middleware(next http.Handler) http.Handler {
 func FromContext(ctx context.Context) db.Project { return ctx.Value(ctxKey{}).(db.Project) }
 
 type projectDTO struct {
-	ID              uuid.UUID `json:"id"`
-	Slug            string    `json:"slug"`
-	Name            string    `json:"name"`
-	RepoFullName    string    `json:"repo_full_name"`
-	Branch          string    `json:"branch"`
-	DockerfilePath  string    `json:"dockerfile_path"`
-	BuildContext    string    `json:"build_context"`
-	Port            int32     `json:"port"`
-	HealthCheckPath string    `json:"health_check_path"`
-	Replicas        int32     `json:"replicas"`
-	CPUMillicores   int32     `json:"cpu_millicores"`
-	MemoryMiB       int32     `json:"memory_mib"`
-	Namespace       string    `json:"namespace"`
-	CreatedAt       time.Time `json:"created_at"`
-	UpdatedAt       time.Time `json:"updated_at"`
+	ID              uuid.UUID  `json:"id"`
+	Slug            string     `json:"slug"`
+	Name            string     `json:"name"`
+	RepoFullName    string     `json:"repo_full_name"`
+	Branch          string     `json:"branch"`
+	DockerfilePath  string     `json:"dockerfile_path"`
+	BuildContext    string     `json:"build_context"`
+	Port            int32      `json:"port"`
+	HealthCheckPath string     `json:"health_check_path"`
+	Replicas        int32      `json:"replicas"`
+	CPUMillicores   int32      `json:"cpu_millicores"`
+	MemoryMiB       int32      `json:"memory_mib"`
+	TestCommand     string     `json:"test_command"`
+	Namespace       string     `json:"namespace"`
+	LastSyncedAt    *time.Time `json:"last_synced_at"`
+	SyncError       *string    `json:"sync_error"`
+	CreatedAt       time.Time  `json:"created_at"`
+	UpdatedAt       time.Time  `json:"updated_at"`
 }
 
 func toDTO(p db.Project) projectDTO {
 	return projectDTO{ID: p.ID, Slug: p.Slug, Name: p.Name, RepoFullName: p.RepoFullName, Branch: p.Branch,
 		DockerfilePath: p.DockerfilePath, BuildContext: p.BuildContext, Port: p.Port, HealthCheckPath: p.HealthCheckPath,
-		Replicas: p.Replicas, CPUMillicores: p.CpuMillicores, MemoryMiB: p.MemoryMib, Namespace: p.Namespace,
+		Replicas: p.Replicas, CPUMillicores: p.CpuMillicores, MemoryMiB: p.MemoryMib, TestCommand: p.TestCommand,
+		Namespace: p.Namespace, LastSyncedAt: p.LastSyncedAt, SyncError: p.SyncError,
 		CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt}
 }
 
@@ -111,6 +115,7 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) error {
 		ID: id, OwnerID: owner, Slug: in.Slug, Name: in.Name, RepoFullName: in.RepoFullName, Branch: in.Branch,
 		DockerfilePath: in.DockerfilePath, BuildContext: in.BuildContext, Port: in.Port, HealthCheckPath: in.HealthCheckPath,
 		Replicas: in.Replicas, CpuMillicores: in.CPUMillicores, MemoryMib: in.MemoryMiB, Namespace: Namespace(id, in.Slug),
+		TestCommand: in.TestCommand,
 	})
 	if database.IsUniqueViolation(err) {
 		return httpx.Validation(map[string]string{"slug": "you already have a project with this slug"})
@@ -144,7 +149,8 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) error {
 func (h *Handler) Update(w http.ResponseWriter, r *http.Request) error {
 	cur := FromContext(r.Context())
 	in := projectInput{Name: cur.Name, Branch: cur.Branch, DockerfilePath: cur.DockerfilePath, BuildContext: cur.BuildContext,
-		Port: cur.Port, HealthCheckPath: cur.HealthCheckPath, Replicas: cur.Replicas, CPUMillicores: cur.CpuMillicores, MemoryMiB: cur.MemoryMib}
+		Port: cur.Port, HealthCheckPath: cur.HealthCheckPath, Replicas: cur.Replicas, CPUMillicores: cur.CpuMillicores, MemoryMiB: cur.MemoryMib,
+		TestCommand: cur.TestCommand}
 	if err := httpx.Decode(w, r, &in); err != nil {
 		return err
 	}
@@ -157,7 +163,8 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) error {
 	}
 	p, err := h.store.Q.UpdateProject(r.Context(), db.UpdateProjectParams{ID: cur.ID, OwnerID: cur.OwnerID, Name: in.Name,
 		Branch: in.Branch, DockerfilePath: in.DockerfilePath, BuildContext: in.BuildContext, Port: in.Port,
-		HealthCheckPath: in.HealthCheckPath, Replicas: in.Replicas, CpuMillicores: in.CPUMillicores, MemoryMib: in.MemoryMiB})
+		HealthCheckPath: in.HealthCheckPath, Replicas: in.Replicas, CpuMillicores: in.CPUMillicores, MemoryMib: in.MemoryMiB,
+		TestCommand: in.TestCommand})
 	if err != nil {
 		return err
 	}

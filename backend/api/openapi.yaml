@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Aether API
-  version: 0.2.0
+  version: 0.3.0
   description: |
     Aether self-service deployment platform API.
 
@@ -19,6 +19,7 @@ servers:
 tags:
   - name: auth
   - name: projects
+  - name: deployments
 
 paths:
   /openapi.yaml:
@@ -159,6 +160,62 @@ paths:
         "204": { description: Deleted }
         "404": { $ref: "#/components/responses/Error" }
 
+  /projects/{projectID}/workflow:
+    parameters: [{ $ref: "#/components/parameters/projectID" }]
+    get:
+      tags: [deployments]
+      summary: The GitHub Actions workflow to commit to the repository
+      description: Two jobs, test then build (needs test). The build pushes ghcr.io/<owner>/<repo>:<commit sha>.
+      security: [{ session: [] }]
+      responses:
+        "200":
+          description: Workflow file
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  path: { type: string, examples: [.github/workflows/aether.yml] }
+                  content: { type: string, description: YAML to commit }
+                  image_repository: { type: string, examples: [ghcr.io/octo/hello-go] }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /projects/{projectID}/deployments:
+    parameters: [{ $ref: "#/components/parameters/projectID" }]
+    get:
+      tags: [deployments]
+      summary: The 50 most recent deployments, newest first, and the result of the last GitHub check
+      security: [{ session: [] }]
+      responses:
+        "200": { description: Deployments, content: { application/json: { schema: { $ref: "#/components/schemas/DeploymentList" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /projects/{projectID}/deployments/sync:
+    parameters: [{ $ref: "#/components/parameters/projectID" }]
+    post:
+      tags: [deployments]
+      summary: Check GitHub Actions now instead of waiting for the next poll
+      description: >
+        Problems the user can fix (no GitHub sign-in, workflow file missing, GitHub unreachable)
+        are returned in `sync_error`, not as an HTTP error. Limited to 10 per minute per user.
+      security: [{ session: [] }]
+      responses:
+        "200": { description: Deployments after the check, content: { application/json: { schema: { $ref: "#/components/schemas/DeploymentList" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+
+  /projects/{projectID}/deployments/{deploymentID}:
+    parameters:
+      - { $ref: "#/components/parameters/projectID" }
+      - { name: deploymentID, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [deployments]
+      summary: One deployment
+      security: [{ session: [] }]
+      responses:
+        "200": { description: Deployment, content: { application/json: { schema: { $ref: "#/components/schemas/Deployment" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+
 components:
   securitySchemes:
     session:
@@ -211,6 +268,7 @@ components:
         replicas: { type: integer, minimum: 1, maximum: 5, default: 1 }
         cpu_millicores: { type: integer, minimum: 50, maximum: 2000, default: 250 }
         memory_mib: { type: integer, minimum: 64, maximum: 4096, default: 256 }
+        test_command: { type: string, maxLength: 500, default: "go test ./...", description: "One line, run by the workflow's test job; no ${{ }} expressions" }
     Project:
       type: object
       properties:
@@ -226,6 +284,34 @@ components:
         replicas: { type: integer }
         cpu_millicores: { type: integer }
         memory_mib: { type: integer }
+        test_command: { type: string }
         namespace: { type: string, description: "Kubernetes namespace, aether-<slug>-<id prefix>" }
+        last_synced_at: { type: [string, "null"], format: date-time, description: Last time Aether checked GitHub for this project }
+        sync_error: { type: [string, "null"], description: Why the last check failed, in plain words }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+    Deployment:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        kind: { type: string, enum: [push, rollback] }
+        status: { type: string, enum: [building, built, deploying, healthy, failed] }
+        commit_sha: { type: string }
+        commit_message: { type: string, description: First line only }
+        commit_author: { type: string }
+        image: { type: string, examples: ["ghcr.io/octo/hello-go:0f3c…"] }
+        workflow_run_id: { type: [integer, "null"] }
+        run_attempt: { type: integer, description: "1, or higher after a re-run on GitHub" }
+        workflow_run_url: { type: [string, "null"] }
+        error: { type: [string, "null"] }
+        started_at: { type: [string, "null"], format: date-time }
+        built_at: { type: [string, "null"], format: date-time }
+        finished_at: { type: [string, "null"], format: date-time }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    DeploymentList:
+      type: object
+      properties:
+        deployments: { type: array, items: { $ref: "#/components/schemas/Deployment" } }
+        last_synced_at: { type: [string, "null"], format: date-time }
+        sync_error: { type: [string, "null"] }

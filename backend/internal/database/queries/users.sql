@@ -34,3 +34,11 @@ SET access_token_enc = EXCLUDED.access_token_enc, refresh_token_enc = EXCLUDED.r
 
 -- name: GetGitHubToken :one
 SELECT * FROM github_tokens WHERE user_id = $1;
+
+-- name: GetGitHubTokenForUpdate :one
+-- The row lock serialises refreshes: GitHub refresh tokens are single-use, so two
+-- concurrent refreshes would make one of them fail.
+SELECT * FROM github_tokens WHERE user_id = $1 FOR UPDATE;
+
+-- name: DeleteGitHubToken :exec
+DELETE FROM github_tokens WHERE user_id = $1;

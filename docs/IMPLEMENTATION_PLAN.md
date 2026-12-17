@@ -58,7 +58,7 @@ Six moving parts, each with one job:
 | D4 | **Aether is the only writer of the GitOps repo** (deploy and rollback use the same code path) | Same | One place changes what runs; rollback is "commit an older tag". |
 | D5 | **Single owner per project**, GitHub sign-in | Workspaces, members, owner/developer/viewer roles | Authorization stays simple: you see only your own projects (404 otherwise). |
 | D6 | **One environment per project** (a namespace `aether-<slug>-<id prefix>`) | development/staging/production | Removes a whole dimension from the UI, API and GitOps layout. |
-| D7 | **Five deployment statuses**: `building → deploying → healthy`, or `failed`; rollbacks are deployments of kind `rollback` | 12 statuses, cancellation, transition table | Still prevents invalid moves (a small `canTransition` function) but fits on one slide. |
+| D7 | **Five deployment statuses**: `building → built → deploying → healthy`, or `failed`; rollbacks are deployments of kind `rollback` | 12 statuses, cancellation, transition table | Still prevents invalid moves (a small `canTransition` function) but fits on one slide. |
 | D8 | **No secret management**: plain, non-secret environment variables only (or none in step S1) | AES-GCM encrypted write-only secrets | "Complex secrets management" is out of scope. Real secrets never go into the GitOps repo. |
 | D9 | **Read-only Kubernetes access** for Aether (pods, logs, events, Argo CD Applications) | Same, plus Secrets | Aether never writes to the cluster; only Argo CD does. |
 | D10 | **Terraform + AWS are optional** and applied only with your explicit approval | Phase 6 | Everything core runs free on a laptop. |
@@ -86,7 +86,7 @@ sequenceDiagram
     loop every 20 s
         A->>GH: list workflow runs for main
     end
-    A->>A: new successful run → deployment "deploying"
+    A->>A: new run → deployment "building"; success → "built", then "deploying"
     Note over A: failed run → deployment "failed" (tests or build failed), nothing deployed
     A->>G: commit apps/<project>/values.yaml image.tag = sha
     Argo->>G: detect change
@@ -96,7 +96,7 @@ sequenceDiagram
 ```
 
 **Rollback:** pick an earlier healthy deployment → Aether commits its tag → a new deployment of
-kind `rollback` follows the same `deploying → healthy` path.
+kind `rollback` starts at `deploying` (its image was built before) and follows the same path.
 
 **Rules that stay non-negotiable:** a failed test or build never deploys (the workflow only pushes
 an image if tests pass, and Aether only deploys successful runs); no secret values in Git; Aether
@@ -114,11 +114,11 @@ erDiagram
     github_tokens { uuid user_id; bytea access_token_enc; bytea refresh_token_enc }
     sessions { uuid id; bytea token_hash; timestamptz expires_at }
     projects { uuid id; uuid owner_id; text name; text slug; text repo_full_name; text branch; text dockerfile_path; text build_context; int port; text health_check_path; int replicas; int cpu_millicores; int memory_mib; text namespace }
-    deployments { uuid id; uuid project_id; text kind; text status; text commit_sha; text commit_message; text image; bigint workflow_run_id; text error; timestamptz created_at; timestamptz finished_at }
+    deployments { uuid id; uuid project_id; text kind; text status; text commit_sha; text commit_message; text image; bigint workflow_run_id; int run_attempt; text error; timestamptz started_at; timestamptz built_at; timestamptz finished_at }
 ```
 
-`deployments` has a unique `(project_id, workflow_run_id)` so polling the same run twice never
-creates two deployments.
+`deployments` has a unique `(project_id, workflow_run_id, run_attempt)` so polling the same run
+twice never creates two deployments, and a "Re-run" on GitHub is a new deployment.
 
 ## 6. API (all under `/api/v1`, JSON, session cookie)
 
@@ -129,6 +129,7 @@ creates two deployments.
 | GET / PATCH / DELETE | `/projects/{id}` | Project settings |
 | GET | `/projects/{id}/workflow` | The GitHub Actions workflow to add to the repo |
 | GET | `/projects/{id}/deployments` | Deployment history |
+| POST | `/projects/{id}/deployments/sync` | Check GitHub now ("Check now" button) |
 | GET | `/projects/{id}/deployments/{did}` | One deployment |
 | POST | `/projects/{id}/deployments/{did}/rollback` | Roll back to this deployment's image |
 | GET | `/projects/{id}/status` | Pods, ready replicas, restarts, Argo CD sync/health |
